@@ -1,5 +1,5 @@
 // Offline-Cache: Netz zuerst, beim Start aber höchstens WAIT ms warten – danach (oder bei Ausfall) aus dem Cache.
-const CACHE = 'hausmeister-20270101-2111';
+const CACHE = 'hausmeister-20270101-2122';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/seed.js', 'js/pflege.js', 'js/pflanzenbilder.js', 'js/ziffern.js', 'js/app.js', 'js/sync-config.js', 'js/sync.js','icon.svg','img/icon-192.png', 'img/icon-512.png', 'img/icon-180.png', 'manifest.webmanifest'];
 const WAIT = 2500;
 const BILDER = 'hausmeister-pflanzenbilder'; // bleibt über Updates hinweg erhalten, damit die Bilder nicht jedes Mal neu laden

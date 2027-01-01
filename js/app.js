@@ -576,7 +576,7 @@
       '<button class="' + (ui.planEdit ? 'on' : '') + '" data-a="planEdit">' + (ui.planEdit ? 'Fertig mit Verschieben' : 'Positionen anpassen') + '</button>' +
       '<button data-a="planImg">Eigenes Luftbild</button>' + (planImg ?'<button data-a="planImgReset">Standardbild</button>' : '') + '</div>' +
       '<div class="plan' + (ui.planShow || ui.planEdit ? ' show' : '') + (ui.planEdit ? ' edit' : '') + '" id="plan"><img src="' + esc(img) + '" alt="Luftbild des Grundstücks" draggable="false" onerror="this.parentNode.classList.add(\'leer\');this.remove()">' + pins + '</div>' +
-      '<input type="file" id="planFile" accept="image/*" hidden>' +
+      '<input type="file" id="planFile" hidden>' + // ohne Filter: so bietet das Handy neben der Fotomediathek auch „Dateien“ an
       '<p class="muted small" id="planHint" style="margin:10px 4px">' + (ui.planEdit ? 'Ziehe jeden Punkt an die richtige Stelle – die Position wird sofort gespeichert.'
         : 'Die Pflanzen liegen unsichtbar über dem Bild: Tippe auf eine Stelle oder suche nach einem Namen. Die Startpositionen sind geschätzt – mit „Positionen anpassen“ schiebst du sie zurecht.') + '</p>' +
       '<div class="legend"><span><i class="k-gehoelz"></i>Ziergehölz</span><span><i class="k-obst"></i>Obst & Beeren</span><span><i class="k-staude"></i>Stauden & Gräser</span></div>';

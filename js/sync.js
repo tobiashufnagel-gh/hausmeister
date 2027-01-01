@@ -132,9 +132,10 @@
     if (st.status !== 'live' || st.flushing) return;
     st.flushing = true;
     try {
-      for (const id of upl()) {
-        const data = await HM.blobData(id);
-        if (data) await st.api.set(ref('b/' + encK(id)), data);
+      for (let id; (id = upl()[0]) && st.code;) { // jedes Mal neu nachsehen: währenddessen kann etwas dazukommen
+        const data = await HM.blobData(id), ziel = ref('b/' + encK(id));
+        if (data) await st.api.set(ziel, data);
+        if (data && !upl().includes(id)) await st.api.set(ziel, null); // währenddessen gelöscht
         dropUpl(id);
       }
     } catch (e) { /* beim nächsten Verbinden erneut */ }

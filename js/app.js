@@ -33,6 +33,7 @@
     chev: '<path d="m9 18 6-6-6-6"/>', edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     schnitt: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    datei: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
     foto: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>'
   };
   const icon = n => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
@@ -58,7 +59,7 @@
     });
     d.muell.forEach(k => { k.name = String(k.name || 'Abfuhrkalender'); k.termine = objs(k.termine).filter(e => isDate(e.d)).map(e => ({ d: e.d, t: String(e.t || 'Abfuhr') })); });
     d.abfallinfo.forEach(h => { h.titel = String(h.titel || 'Info'); });
-    d.geraete.forEach(g => { g.name = String(g.name || 'Gerät'); });
+    d.geraete.forEach(g => { g.name = String(g.name || 'Gerät'); if (g.dateien) g.dateien = objs(g.dateien).filter(x => x.id).map(x => ({ id: String(x.id), name: String(x.name || 'Datei'), typ: x.typ === 'pdf' ? 'pdf' : 'bild', b: Number(x.b) || 0 })); });
     d.notfall.forEach(n => { n.titel = String(n.titel || 'Eintrag'); n.art = n.art === 'kontakt' ? 'kontakt' : 'ort'; });
     // Einmalige Umstellung: aus „Wasser“ wird der Hauptwasserzähler, dazu kommt der Gartenwasserzähler.
     if (!d.meta.some(m => m.id === 'zaehler2')) {
@@ -966,10 +967,65 @@
       (g.verbrauch ? '<div class="box"><h4>Verbrauchsmaterial</h4><p class="prose">' + esc(g.verbrauch) + '</p></div>' : '') +
       (g.notiz ? '<div class="box"><h4>Notiz</h4><p class="prose">' + esc(g.notiz) + '</p></div>' : '') +
       (g.foto ? '<p class="foto-gross"><img data-foto="' + esc(g.foto) + '" alt="Foto: ' + esc(g.name) + '"></p>' : '') +
+      dateienBox(g) +
       (tasks.length ? '<h2 class="sec" style="margin-left:0">Wartung dazu</h2><div class="stack">' + tasks.map(t => taskCard(t)).join('') + '</div>' : '') +
       '<p style="margin-top:16px;display:flex;gap:10px">' + (safeUrl(g.link || '') ? '<a class="btn" style="flex:1" href="' + esc(g.link) + '" target="_blank" rel="noopener noreferrer">' + icon('link') + 'Anleitung</a>' : '') +
       '<button class="btn" style="flex:1" data-a="gerEdit">' + icon('edit') + 'Bearbeiten</button></p>');
     hydrateFotos();
+  }
+  // ----- Dateien am Gerät (Rechnung, Handbuch): PDF und Bilder. Der Inhalt liegt wie die Fotos in der Browser-Datenbank. -----
+  const DATEI_MAX = 5 * 1024 * 1024, DATEI_ANZAHL = 20;
+  const groesse = b => b >= 1048576 ? num(b / 1048576, 1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' kB';
+  const leseDatei = file => new Promise((res, rej) => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = () => rej(rd.error); rd.readAsDataURL(file); });
+  function dateienBox(g) {
+    const l = g.dateien || [];
+    return '<h2 class="sec" style="margin-left:0">Dateien' + (l.length ? ' <span>' + l.length + '</span>' : '') + '</h2>' +
+      (l.length ? '<div class="card klist">' + l.map(d => '<button class="krow" data-a="datei" data-g="' + esc(g.id) + '" data-id="' + esc(d.id) + '">' + icon(d.typ === 'pdf' ? 'datei' : 'foto') + '<span class="grow">' + esc(d.name) + '</span><span class="muted small">' + groesse(d.b) + '</span></button>').join('') + '</div>'
+        : '<p class="muted small">Rechnung, Garantieschein oder Handbuch als PDF oder Foto ablegen.</p>') +
+      '<p style="margin-top:10px"><button class="btn block" data-a="dateiNeu">' + icon('plus') + 'Dateien hinzufügen</button></p><input type="file" id="datFile" accept="application/pdf,.pdf,image/*" multiple hidden>';
+  }
+  async function dateienDazu(gid, files) {
+    let ok = 0; const fehler = [];
+    toast(files.length > 1 ? 'Dateien werden gespeichert …' : 'Datei wird gespeichert …');
+    for (const file of files) {
+      const g = S.geraete.find(x => x.id === gid); if (!g) return;
+      const name = (file.name || 'Datei').slice(0, 100), pdf = file.type === 'application/pdf' || /\.pdf$/i.test(name);
+      if ((g.dateien || []).length >= DATEI_ANZAHL) { fehler.push(name + ': höchstens ' + DATEI_ANZAHL + ' Dateien je Gerät'); continue; }
+      if (!pdf && !/^image\//.test(file.type)) { fehler.push(name + ': nur PDF und Bilder möglich'); continue; }
+      if (pdf && file.size > DATEI_MAX) { fehler.push(name + ': ' + groesse(file.size) + ' ist zu groß (höchstens 5 MB). Trage stattdessen unter „Bearbeiten“ den Link zur Anleitung ein'); continue; }
+      try {
+        if (pdf && !(await file.slice(0, 1024).text()).includes('%PDF')) { fehler.push(name + ': das ist keine gültige PDF-Datei'); continue; }
+        const data = pdf ? 'data:application/pdf;base64,' + (await leseDatei(file)).split(',')[1] : await scaleImage(file, 1800, 0.75);
+        const id = gid + '_' + uid();
+        await blobs.put(id, data);
+        const ziel = S.geraete.find(x => x.id === gid); // kann sich durch den Abgleich inzwischen erneuert haben
+        if (!ziel) { blobs.del(id); return; }
+        ziel.dateien = (ziel.dateien || []).concat({ id, name, typ: pdf ? 'pdf' : 'bild', b: pdf ? file.size : Math.round(data.length * 0.75) });
+        save(); ok++;
+        if (window.HMSync) window.HMSync.queueBlob(id);
+      } catch (err) { fehler.push(name + ': ' + (err && err.message === 'gross' ? 'Bild ist zu groß' : 'konnte nicht gespeichert werden')); }
+    }
+    if ($('#sheet').open && ui.ctx && ui.ctx.gerId === gid && $('#datFile')) gerSheet(gid);
+    if (fehler.length) toast((ok ? ok + ' gespeichert. ' : '') + 'Nicht gespeichert – ' + fehler.join('; '), true);
+    else toast(ok === 1 ? 'Datei gespeichert' : ok + ' Dateien gespeichert');
+  }
+  let dateiUrl = null;
+  async function dateiSheet(gid, id) {
+    const g = S.geraete.find(x => x.id === gid), d = g && (g.dateien || []).find(x => x.id === id); if (!d) return;
+    const fuss = '<p style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="ger" data-id="' + esc(gid) + '">Zurück zum Gerät</button><button class="btn" data-a="dateiName">Umbenennen</button><button class="btn danger" data-a="dateiDel">Löschen</button></p>';
+    ui.ctx = { dGer: gid, dId: id };
+    openSheet(d.name, '<div id="datInhalt"><p class="muted">Wird geladen …</p></div>' + fuss);
+    const data = await blobs.get(id), ziel = $('#datInhalt');
+    if (!ziel || !ui.ctx || ui.ctx.dId !== id) return; // inzwischen etwas anderes geöffnet
+    const m = /^data:(application\/pdf|image\/jpeg);base64,/.exec(data || ''); // nur diese Arten öffnen, nie HTML o. Ä.
+    if (!m) { ziel.innerHTML = '<p class="muted">Diese Datei ist auf diesem Gerät noch nicht verfügbar. Prüfe die Internetverbindung; eventuell lädt das andere Gerät sie noch hoch.</p>'; return; }
+    const roh = atob(data.slice(m[0].length)), bytes = new Uint8Array(roh.length);
+    for (let i = 0; i < roh.length; i++) bytes[i] = roh.charCodeAt(i);
+    if (dateiUrl) URL.revokeObjectURL(dateiUrl);
+    dateiUrl = URL.createObjectURL(new Blob([bytes], { type: m[1] }));
+    const pdf = m[1] === 'application/pdf', dn = pdf ? (/\.pdf$/i.test(d.name) ? d.name : d.name + '.pdf') : d.name.replace(/\.[a-z0-9]{2,5}$/i, '') + '.jpg';
+    ziel.innerHTML = (pdf ? '<p class="muted">PDF · ' + groesse(d.b) + '</p>' : '<p class="foto-gross"><img src="' + dateiUrl + '" alt="' + esc(d.name) + '"></p>') +
+      '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><a class="btn primary" style="text-decoration:none" href="' + dateiUrl + '" target="_blank" rel="noopener">Öffnen</a><a class="btn" style="text-decoration:none" href="' + dateiUrl + '" download="' + esc(dn) + '">Herunterladen</a></p>';
   }
   function gerForm(g) {
     ui.ctx = { gerId: g ? g.id : null };
@@ -1017,7 +1073,7 @@
     if (planImg && !planMeta()) { const t = Date.now(); S.meta.push({ id: 'plan', t }); lsSet(KEY_IMGT, String(t)); saveLocal(); }
     if (planImg) y.queueBlob('plan');
     S.ablesungen.forEach(a => { if (a.foto) y.queueBlob(a.id); });
-    S.notfall.concat(S.geraete).forEach(x => { if (x.foto) y.queueBlob(x.foto); });
+    S.notfall.concat(S.geraete).forEach(x => { if (x.foto) y.queueBlob(x.foto); (x.dateien || []).forEach(d => y.queueBlob(d.id)); });
   }
   function joinCode(raw) {
     const code = String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, ''), y = window.HMSync;
@@ -1276,13 +1332,25 @@
     gerNew: () => gerForm(null),
     gerEdit: () => gerForm(S.geraete.find(g => g.id === ui.ctx.gerId)),
     gerDel: () => {
-      if (!confirm('Dieses Gerät löschen?')) return;
-      const g = S.geraete.find(x => x.id === ui.ctx.gerId);
+      const g = S.geraete.find(x => x.id === ui.ctx.gerId), nd = g && g.dateien ? g.dateien.length : 0;
+      if (!confirm('Dieses Gerät' + (nd ? ' samt ' + (nd === 1 ? 'einer Datei' : nd + ' Dateien') : '') + ' löschen?')) return;
+      if (nd) g.dateien.forEach(d => dropFoto(d.id));
       if (g && g.foto) dropFoto(g.foto);
       S.tasks.forEach(t => { if (t.geraetId === ui.ctx.gerId) delete t.geraetId; });
       S.geraete = S.geraete.filter(x => x.id !== ui.ctx.gerId); done('Gelöscht');
     },
     gerImport: () => $('#gerFile').click(),
+    dateiNeu: () => $('#datFile').click(),
+    datei: el => dateiSheet(el.dataset.g, el.dataset.id),
+    dateiName: () => {
+      const { dGer, dId } = ui.ctx, d = (S.geraete.find(x => x.id === dGer).dateien || []).find(x => x.id === dId); if (!d) return;
+      const n = (prompt('Name der Datei', d.name) || '').trim().slice(0, 100); if (!n) return;
+      d.name = n; save(); dateiSheet(dGer, dId);
+    },
+    dateiDel: () => {
+      const { dGer, dId } = ui.ctx, g = S.geraete.find(x => x.id === dGer); if (!g || !confirm('Diese Datei endgültig löschen?')) return;
+      g.dateien = (g.dateien || []).filter(x => x.id !== dId); dropFoto(dId); save(); gerSheet(dGer); toast('Datei gelöscht');
+    },
     ortPick: el => {
       const h = (ortHits || [])[Number(el.dataset.id)]; if (!h) return;
       S.meta = S.meta.filter(x => x.id !== 'ort');
@@ -1650,6 +1718,13 @@
     };
     rd.readAsText(e.target.files[0]);
     e.target.value = '';
+  });
+  // Dateien zu einem Gerät hinzufügen
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'datFile' || !e.target.files.length) return;
+    const files = Array.from(e.target.files);
+    e.target.value = '';
+    dateienDazu(ui.ctx.gerId, files);
   });
   // Abfuhrkalender (.ics) einlesen
   document.addEventListener('change', e => {

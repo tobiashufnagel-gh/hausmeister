@@ -246,6 +246,8 @@ table.cal { border-collapse: collapse; width: 100%; min-width: 640px; font-size:
 .krow:last-child { border-bottom: 0; }
 .krow .grow { flex: 1; min-width: 0; }
 .krow .chip { flex: none; }
+.krow svg { width: 20px; height: 20px; flex: none; color: var(--muted); }
+.krow .grow { overflow-wrap: anywhere; }
 .kdet summary { cursor: pointer; font-weight: 650; min-height: 32px; }
 
 /* ---------- Grundstücksplan ---------- */

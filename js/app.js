@@ -317,12 +317,25 @@
         ev = null;
       }
       else if (!ev) { if (key === 'X-WR-CALNAME') name = un(val); }
-      else if (key === 'SUMMARY') ev.t = un(val).slice(0, 60);
+      else if (key === 'SUMMARY') ev.t = un(val).replace(/\s+/g, ' ').replace(/ [-–] Abfuhrkalender.*$/i, '').slice(0, 60);
       else if (key === 'DTSTART') { const m = val.match(/(\d{4})(\d\d)(\d\d)/); if (m) ev.d = m[1] + '-' + m[2] + '-' + m[3]; }
       else if (key === 'RRULE') rrule = true;
     }
     out.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
     return { name, termine: out, rrule };
+  }
+  // Macht aus den gespeicherten Terminen wieder eine Kalenderdatei: ganztägig, mit Erinnerung am Vortag um 18 Uhr.
+  // Gleicher Termin = gleiche UID, damit ein zweiter Import im Kalender möglichst nichts doppelt anlegt.
+  function makeIcs(k) {
+    const txt = s => String(s).replace(/([\\,;])/g, '\\$1').replace(/\s+/g, ' ');
+    const utf = new TextEncoder(), tag = d => d.replace(/-/g, '');
+    const falten = z => { let out = '', n = 0; for (const c of z) { const l = utf.encode(c).length; if (n + l > 74) { out += '\r\n '; n = 1; } out += c; n += l; } return out; }; // höchstens 75 Byte je Zeile
+    const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+    const z = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Hausmeister//Abfuhrkalender//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:' + txt(k.name)];
+    k.termine.forEach(e => z.push('BEGIN:VEVENT', 'UID:' + tag(e.d) + '-' + (e.t.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'abfuhr') + '@hausmeister', 'DTSTAMP:' + stamp,
+      'DTSTART;VALUE=DATE:' + tag(e.d), 'DTEND;VALUE=DATE:' + tag(iso(addDays(parse(e.d), 1))), 'SUMMARY:' + txt(e.t), 'TRANSP:TRANSPARENT',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + txt('Morgen Abholung: ' + e.t), 'TRIGGER:-PT6H', 'END:VALARM', 'END:VEVENT'));
+    return z.concat('END:VCALENDAR', '').map(falten).join('\r\n');
   }
   const PRIO = { hoch: 'Dringend', normal: 'Normal', niedrig: 'Irgendwann' }, PORD = { hoch: 0, normal: 1, niedrig: 2 };
   const repOffen = () => S.reparaturen.filter(r => r.status !== 'erledigt').sort((a, b) => PORD[a.prio] - PORD[b.prio] || (a.erstellt < b.erstellt ? -1 : 1));
@@ -409,6 +422,7 @@
     const next = muellTermine(10);
     const kal = S.muell.map(k => '<div class="row"><span class="grow">' + esc(k.name) + '<br><span class="muted small">' + k.termine.length + ' Termine' +
       (k.termine.length ? ' · bis ' + fmtDate(k.termine[k.termine.length - 1].d) : '') + '</span></span>' +
+      (k.termine.length ? '<button class="btn sm" data-a="icsExport" data-id="' + esc(k.id) + '">In meinen Kalender</button>' : '') +
       '<button class="x" data-a="muellDel" data-id="' + esc(k.id) + '" aria-label="Kalender löschen">' + icon('x') + '</button></div>').join('');
     const infos = S.abfallinfo.map(h => '<button class="card hof" data-a="hof" data-id="' + esc(h.id) + '"><b>' + esc(h.titel) + '</b>' +
       (h.adresse ? '<span class="muted small">' + esc(h.adresse) + '</span>' : '') +
@@ -1215,6 +1229,14 @@
       r.status = 'erledigt'; r.erledigtAm = iso(today()); done('Erledigt ✓');
     },
     icsImport: () => $('#icsFile').click(),
+    icsExport: el => {
+      const k = S.muell.find(x => x.id === el.dataset.id); if (!k) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([makeIcs(k)], { type: 'text/calendar;charset=utf-8' }));
+      a.download = (k.name.replace(/[^\wäöüÄÖÜß-]+/g, '-').replace(/^-+|-+$/g, '') || 'Abfuhrkalender') + '.ics'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast('Kalenderdatei geladen – öffnen und im Kalender „Alle hinzufügen“ wählen');
+    },
     muellDel: el => { if (!confirm('Diesen Abfuhrkalender mit allen Terminen entfernen?')) return; S.muell = S.muell.filter(k => k.id !== el.dataset.id); save(); render(true); },
     hof: el => hofForm(S.abfallinfo.find(h => h.id === el.dataset.id)),
     hofNew: () => hofForm(null),

@@ -133,10 +133,16 @@ h2.sec span { font-weight: 600; text-transform: none; letter-spacing: 0; }
 .meter-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .meter-val { font-size: 34px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; margin-top: 6px; }
 .meter-val small { font-size: 16px; font-weight: 600; color: var(--muted); }
-.bars { display: flex; align-items: flex-end; gap: 6px; height: 96px; margin: 16px 0 4px; }
-.bars div { flex: 1; background: var(--primary); border-radius: 6px 6px 2px 2px; min-height: 3px; opacity: .85; }
-.bars div:last-child { opacity: 1; }
-.bars-x { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.zgrid { grid-template-columns: 1fr; }
+@media (min-width: 760px) { .zgrid { grid-template-columns: 1fr 1fr; } }
+.mb-h { margin: 16px 0 6px; font-size: 13.5px; font-weight: 650; }
+.mb { display: flex; align-items: flex-end; gap: 4px; }
+.mb div { flex: 1 1 0; max-width: 56px; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.mb span { font-size: 10.5px; font-weight: 650; font-variant-numeric: tabular-nums; margin-bottom: 2px; }
+.mb i { display: block; width: 100%; background: var(--primary); border-radius: 5px 5px 2px 2px; }
+.mb i.teil { opacity: .4; }
+.mb small { font-size: 10.5px; color: var(--muted); margin-top: 3px; line-height: 1.1; }
+.mb small.j { margin-top: 0; white-space: nowrap; font-size: 9.5px; }
 .rows { margin-top: 12px; border-top: 1px solid var(--line); }
 .row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
 .row:last-child { border-bottom: 0; }
@@ -236,6 +242,9 @@ table.cal { border-collapse: collapse; width: 100%; min-width: 640px; font-size:
 .jt td.teil { color: var(--muted); }
 .jt .sum th, .jt .sum td { font-weight: 700; border-bottom: 0; }
 
+.updbar { position: fixed; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top)); z-index: 60; max-width: 460px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-radius: 14px; background: var(--surface, #fff); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 8px 28px rgba(0,0,0,.18); font-weight: 650; }
+.updbar span { flex: 1; }
+
 /* ---------- Gemeinsamer Kalender ---------- */
 .kal { padding: 10px; }
 .kg { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
@@ -257,11 +266,27 @@ table.cal { border-collapse: collapse; width: 100%; min-width: 640px; font-size:
 .kdet summary { cursor: pointer; font-weight: 650; min-height: 32px; }
 
 /* ---------- Grundstücksplan ---------- */
-.plan { position: relative; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--surface-2); user-select: none; }
+.planrahmen { position: relative; }
+.planbox { border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--surface-2); }
+.planbox.gross { overflow: auto; max-height: 64vh; overscroll-behavior: contain; }
+.plan { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.zoom { position: absolute; right: 10px; top: 10px; z-index: 5; display: flex; flex-direction: column; align-items: center; border-radius: 12px; background: var(--surface, #fff); box-shadow: 0 2px 10px rgba(0,0,0,.25); overflow: hidden; }
+.zoom button { width: 44px; height: 42px; border: 0; background: transparent; color: var(--ink); font-size: 22px; font-weight: 650; }
+.zoom span { font-size: 12px; color: var(--muted); font-weight: 650; }
+.planbar { padding: 10px 12px; margin-bottom: 10px; }
+.planbar p { font-weight: 650; margin-bottom: 8px; }
+.planbar div { display: flex; gap: 8px; }
+.planbar select { flex: 1; min-width: 0; min-height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); padding: 0 10px; font-size: 16px; }
+.plan.setzen { cursor: crosshair; }
+.plan.setzen .pin { pointer-events: none; }
+.plan.setzen .pin:not(.wahl)::before { opacity: .3; }
+.pin.wahl { z-index: 4; }
+.pin.wahl::before { inset: 5px; box-shadow: 0 0 0 5px rgba(255,255,255,.75), 0 1px 6px rgba(0,0,0,.6); }
+.pin.wahl span { opacity: 1; }
 .plan img { display: block; width: 100%; height: auto; }
 .plan.leer { aspect-ratio: 5 / 4; background: linear-gradient(160deg, #cfe3c4, #9fc48f); }
 .plan.leer::after { content: "Noch kein Luftbild auf diesem Gerät – tippe oben auf „Eigenes Luftbild“."; position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; font-weight: 600; color: #24492f; pointer-events: none; }
-.pin { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; padding: 0; border: 0; border-radius: 50%; background: transparent; touch-action: none; }
+.pin { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; padding: 0; border: 0; border-radius: 50%; background: transparent; }
 .pin::before { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: var(--pc, #e07a9b); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); opacity: 0; transition: opacity .15s, inset .15s; }
 .pin.k-gehoelz { --pc: #e07a9b; } .pin.k-obst { --pc: #7a4fb3; } .pin.k-staude { --pc: #d9a520; }
 .legend i.k-gehoelz { background: #e07a9b; } .legend i.k-obst { background: #7a4fb3; } .legend i.k-staude { background: #d9a520; }
@@ -321,3 +346,30 @@ form.f { display: flex; flex-direction: column; gap: 12px; }
   .tabs { gap: 2px; }
   .tabs button { padding: 9px 6px; font-size: 13.5px; }
 }
+
+/* Zähler: Vorjahresvergleich und Spartipps */
+.vj { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--surface-2); font-size: 13.5px; }
+.vj.acht { border-left: 4px solid #c9822b; }
+.vj.gut { border-left: 4px solid var(--primary); }
+.meter-kn { display: flex; align-items: center; gap: 4px; flex: none; }
+.tipp-kn[aria-expanded=true] { background: var(--primary); border-color: var(--primary); color: #fff; }
+.tipps { margin: 12px 0; padding: 10px 14px 10px 32px; border-radius: 12px; background: var(--surface-2); }
+.tipps[hidden] { display: none; }
+.tipps li { margin: 7px 0; font-size: 14.5px; }
+.foto-gross.bsp img { max-height: 320px; object-fit: cover; }
+.bsp-q { margin-top: 6px; }
+.meter-top > div { min-width: 0; }
+.meter-top h3 { overflow-wrap: anywhere; hyphens: auto; }
+
+/* Zählerstand aus dem Foto */
+#zl { display: grid; gap: 10px; }
+.zl-bild { position: relative; touch-action: none; cursor: crosshair; margin: 0 14px; user-select: none; -webkit-user-select: none; }
+.zl-bild canvas { display: block; width: 100%; height: auto; border-radius: 12px; }
+.zl-bild i { position: absolute; border: 3px solid #ffb020; border-radius: 4px; box-shadow: 0 0 0 2000px rgba(0,0,0,.28); pointer-events: none; }
+.zl-bild { overflow: hidden; border-radius: 12px; }
+.zl-erg { background: var(--surface-2); border-radius: 12px; padding: 10px; text-align: center; }
+.zl-erg img { max-width: 100%; max-height: 90px; border-radius: 6px; }
+.zl-zahl { font-size: 30px; font-weight: 750; letter-spacing: 3px; font-variant-numeric: tabular-nums; }
+.zl-zahl .u { color: #b8660b; text-decoration: underline; }
+#zl .pills { margin: 0; }
+#zl .pills svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 5px; }

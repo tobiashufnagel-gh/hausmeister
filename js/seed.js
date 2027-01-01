@@ -1,4 +1,4 @@
-// Startdaten: Wartungsaufgaben, Zähler, Pflanzen mit Pflegeplan.
+// Startdaten: Wartungsaufgaben, Zähler, Beispielprojekt.
 // Wird nur beim allerersten Start (oder nach "Zurücksetzen") geladen.
 window.SEED = function () {
   let n = 0;
@@ -127,8 +127,9 @@ window.SEED = function () {
       'Schläuche und Bewässerungsleitungen entleeren, Regentonne leeren oder auf zwei Drittel absenken, Pumpen frostfrei lagern.', '')
   ];
 
-  // ---------- Pflanzen: siehe js/pflanzen.js ----------
-  const pflanzen = window.SEED_PFLANZEN(id);
+  // Keine Start-Pflanzen: Jeder Haushalt legt seine eigenen an oder liest eine Pflanzendatei ein.
+  // Früher gab es hier welche (IDs s47–s206). Zähler und Projekte behalten ihre bisherigen IDs, sonst wären sie beim Abgleich doppelt.
+  n = 206;
 
   return {
     v: 1,
@@ -141,7 +142,7 @@ window.SEED = function () {
       { id: 'zgarten', name: 'Gartenwasserzähler', einheit: 'm³', nummer: '' } // feste ID, damit die übrigen Start-IDs gleich bleiben
     ],
     ablesungen: [],
-    pflanzen,
+    pflanzen: [],
     projekte: [
       {
         id: id(), titel: 'Beispiel: Hochbeet aus Lärche', status: 'idee', budget: 250,

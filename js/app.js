@@ -456,12 +456,56 @@
         '<div class="meter-val">' + (l ? num(l.stand, 3) : '–') + ' <small>' + esc(z.einheit) + '</small></div>' +
         '<p class="muted small">' + (l ? 'Stand vom ' + fmtDate(l.datum) : 'Noch keine Ablesung') + '</p>' + delta + chart +
         '<p style="margin-top:14px"><button class="btn primary block" data-a="readAdd" data-id="' + z.id + '">' + icon('plus') + 'Zählerstand eintragen</button></p>' +
+        (r.length >= 2 ? '<p style="margin-top:8px"><button class="btn block" data-a="jahre" data-id="' + esc(z.id) + '">Jahresvergleich</button></p>' : '') +
         fotos + (hist ? '<div class="rows">' + hist + '</div>' : '') + '</div>';
     }).join('');
     return (cards ? '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">' + cards + '</div>' : '<div class="empty">Noch keine Zähler angelegt.</div>') +
       '<h2 class="sec">Bisherige Zählerstände einlesen</h2><div class="card"><p class="muted">Alte Ablesungen aus Excel oder einer Liste übernehmen: als CSV-Datei mit dem Datum in der ersten Spalte und je einer Spalte pro Zähler. Zähler, die es noch nicht gibt, werden angelegt.</p>' +
       '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="csvVorlage">Vorlage herunterladen</button><button class="btn" data-a="csvImport">CSV einlesen</button></p>' +
       '<input type="file" id="csvFile" accept=".csv,.txt,text/csv,text/plain" hidden></div>';
+  }
+  // Verbrauch je Tag: zwischen zwei Ablesungen gleichmäßig verteilt. Fällt der Stand auf weniger als die Hälfte,
+  // wurde der Zähler getauscht oder (Pellets) neu befüllt – dann zählt der neue Stand ab 0. Kleine Rückschritte (Ablesefehler) zählen nicht.
+  function verbrauch(r) {
+    const tag = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / DAY, out = []; // [Tag, Menge]
+    for (let i = 1; i < r.length; i++) {
+      const a = tag(r[i - 1].datum), b = tag(r[i].datum), d = r[i].stand - r[i - 1].stand;
+      if (b <= a) continue;
+      const v = (d >= 0 ? d : r[i].stand < r[i - 1].stand / 2 ? r[i].stand : 0) / (b - a);
+      for (let t = a; t < b; t++) out.push([t, v]);
+    }
+    return out;
+  }
+  function jahreSheet(id) {
+    const z = S.zaehler.find(x => x.id === id); if (!z) return;
+    const vt = verbrauch(readings(id)), J = {};
+    if (!vt.length) { toast('Dafür braucht es mindestens zwei Ablesungen an verschiedenen Tagen'); return; }
+    vt.forEach(x => {
+      const d = new Date(x[0] * DAY), y = d.getUTCFullYear(), m = d.getUTCMonth();
+      const j = J[y] || (J[y] = { sum: 0, tage: 0, m: Array.from({ length: 12 }, () => ({ v: 0, t: 0 })) });
+      j.sum += x[1]; j.tage++; j.m[m].v += x[1]; j.m[m].t++;
+    });
+    const jahre = Object.keys(J).map(Number).sort((a, b) => b - a), e = esc(z.einheit);
+    const gross = Math.max.apply(null, jahre.map(y => J[y].sum)), f = v => num(v, gross < 100 ? 1 : 0);
+    const lang = y => new Date(Date.UTC(y, 1, 29)).getUTCMonth() === 1 ? 366 : 365;
+    const dm = t => { const d = new Date(t * DAY); return String(d.getUTCDate()).padStart(2, '0') + '.' + String(d.getUTCMonth() + 1).padStart(2, '0') + '.'; };
+    const erst = vt[0][0], letzt = vt[vt.length - 1][0] + 1, neu = jahre[0], vor = neu - 1;
+    // Neuestes Jahr gegen denselben Zeitraum im Vorjahr (nur wenn das Vorjahr ihn ganz abdeckt)
+    let vergleich = '';
+    const von = Math.max(erst, Date.UTC(neu, 0, 1) / DAY), vj = t => { const d = new Date(t * DAY); return Date.UTC(d.getUTCFullYear() - 1, d.getUTCMonth(), d.getUTCDate()) / DAY; };
+    if (J[vor] && vj(von) >= erst && letzt - von >= 7) {
+      const s = (a, b) => vt.reduce((n, x) => x[0] >= a && x[0] < b ? n + x[1] : n, 0), jetzt = s(von, letzt), alt = s(vj(von), vj(letzt));
+      const p = alt > 0 ? Math.round((jetzt / alt - 1) * 100) : null;
+      vergleich = '<div class="box"><h4>' + neu + ' bis ' + dm(letzt) + ' gegenüber ' + vor + '</h4><p><b>' + f(jetzt) + ' ' + e + '</b> statt ' + f(alt) + ' ' + e +
+        (p == null ? '' : ' – ' + (p === 0 ? 'gleich viel' : Math.abs(p) + ' % ' + (p > 0 ? 'mehr' : 'weniger'))) + '</p></div>';
+    }
+    openSheet(z.name + ' – Jahresvergleich',
+      '<div class="jb">' + jahre.map(y => '<div><b>' + y + '</b><span class="jb-b"><i style="width:' + (gross > 0 ? Math.max(1, J[y].sum / gross * 100) : 0).toFixed(1) + '%"></i></span><span>' + f(J[y].sum) + ' ' + e + '</span>' +
+        (J[y].tage < lang(y) ? '<small>unvollständig: nur ' + J[y].tage + ' Tage erfasst</small>' : '') + '</div>').join('') + '</div>' + vergleich +
+      '<div class="cal-wrap" style="margin-top:14px"><table class="jt"><thead><tr><th>' + e + '</th>' + jahre.map(y => '<th>' + y + '</th>').join('') + '</tr></thead><tbody>' +
+      MON.map((n, i) => '<tr><th>' + n + '</th>' + jahre.map(y => { const c = J[y].m[i]; return '<td class="' + (c.t && c.t < new Date(Date.UTC(y, i + 1, 0)).getUTCDate() ? 'teil' : '') + '">' + (c.t ? f(c.v) : '–') + '</td>'; }).join('') + '</tr>').join('') +
+      '<tr class="sum"><th>Summe</th>' + jahre.map(y => '<td>' + f(J[y].sum) + '</td>').join('') + '</tr></tbody></table></div>' +
+      '<p class="muted small" style="margin-top:10px">Zwischen zwei Ablesungen wird der Verbrauch gleichmäßig auf die Tage verteilt. Graue Werte: Monat nur teilweise erfasst. Nach einem Zählerwechsel oder einer Pelletbefüllung wird ab 0 weitergezählt; was zwischen der letzten Ablesung und dem Wechsel verbraucht wurde, fehlt.</p>');
   }
   // Zählerstände aus CSV: erste Spalte Datum, weitere Spalten „Zählername (Einheit)“. Trennzeichen ; Tab oder Komma.
   function csvReadings(text) {
@@ -556,7 +600,7 @@
         '<button class="card plant" data-a="plant" data-id="' + p.id + '"><span><b>' + esc(plantName(p)) + '</b>' + ((p.anzahl || 1) > 1 ? ' <span class="chip">' + p.anzahl + ' ×</span>' : '') + '</span>' +
         '<em>' + esc(p.botanisch || '') + '</em><span class="small muted">' + esc(p.kat || '') + '</span>' +
         '<span class="months" aria-label="Blütezeit">' + MON.map((n, i) => '<span class="' + ((p.bluete || []).includes(i + 1) ? 'on' : '') + (i + 1 === cur ? ' cur' : '') + '">' + n[0] + '</span>').join('') + '</span></button>').join('') + '</div>').join('')
-        : '<div class="empty">Keine Pflanzen in dieser Ansicht.</div>') +
+        : '<div class="empty">' + (S.pflanzen.length ? 'Keine Pflanzen in dieser Ansicht.' : 'Noch keine Pflanzen. Lege sie oben mit „Pflanze“ an oder lies unten eine Pflanzenliste ein.') + '</div>') +
       '<h2 class="sec">Pflanzenliste als Datei</h2><div class="card"><p class="muted">Mit einer Pflanzendatei bekommt jeder Haushalt seine eigene Bepflanzung – samt Pflegeplan und Position im Plan.</p>' +
       '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="pflExport">Liste herunterladen</button><button class="btn" data-a="pflImport">Liste einlesen</button></p>' +
       '<input type="file" id="pflFile" accept="application/json,.json" hidden></div>';
@@ -1187,6 +1231,7 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     },
     pflImport: () => $('#pflFile').click(),
+    jahre: el => jahreSheet(el.dataset.id),
     csvImport: () => $('#csvFile').click(),
     csvVorlage: () => {
       const kopf = ['Datum'].concat(S.zaehler.map(z => z.name + (z.einheit ? ' (' + z.einheit + ')' : '')));
@@ -1448,6 +1493,7 @@
           const p = { id: uid(), name: txt(x.name), botanisch: txt(x.botanisch), sorte: txt(x.sorte), kat: txt(x.kat), standort: txt(x.standort),
             status: x.status === 'vorschlag' ? 'vorschlag' : 'gepflanzt', bluete: x.bluete, anzahl: isNum(x.anzahl) && x.anzahl > 0 ? Math.round(x.anzahl) : 1, notiz: txt(x.notiz, 2000),
             pflege: (Array.isArray(x.pflege) ? x.pflege : []).filter(c => c && typeof c === 'object').map(c => ({ id: uid(), typ: txt(c.typ, 20) || 'sonst', titel: txt(c.titel), monate: c.monate, anleitung: txt(c.anleitung, 4000) })) };
+          if (isNum(x.preis) && x.preis > 0) p.preis = x.preis;
           if (x.pos && isNum(x.pos.x) && isNum(x.pos.y)) p.pos = { x: Math.min(100, Math.max(0, x.pos.x)), y: Math.min(100, Math.max(0, x.pos.y)) };
           return p;
         });
@@ -1550,6 +1596,7 @@
   window.HM = {
     colls: COLLS,
     get: () => S,
+    seed: () => norm(window.SEED()),
     set(next) { next.settings = S.settings; next.v = S.v; S = norm(next); saveLocal(); syncPlanImg(); render(true); },
     status() { if (route().name === 'mehr' && !(document.activeElement && document.activeElement.form)) render(true); },
     toast,

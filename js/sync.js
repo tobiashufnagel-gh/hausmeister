@@ -77,10 +77,14 @@
     st.joining = false;
     const cur = flat(HM.get()), base = leer ? {} : st.base, merged = {};
     let changed = false;
+    // Beim Beitreten: unveränderte Startdaten dieses Geräts nicht zurückbringen, wenn der Haushalt sie schon gelöscht hat
+    const start = neu ? flat(HM.seed()) : {};
+    const nurStart = k => neu && (/^(tasks|projekte)\//.test(k) && cur[k] === start[k] || /^pflanzen\/s\d+$/.test(k));
     for (const k of new Set(Object.keys(remote).concat(Object.keys(cur)))) {
       const r = remote[k], l = cur[k], b = base[k];
       let take;
       if (l === r) take = l;
+      else if (r === undefined && nurStart(k)) take = undefined;
       else if (l === b) take = r;              // nur woanders geändert oder gelöscht
       else if (r === b) take = l;              // nur hier geändert oder neu
       else take = r === undefined ? l : r;     // beides geändert: der Stand des Haushalts gilt

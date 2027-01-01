@@ -373,3 +373,9 @@ form.f { display: flex; flex-direction: column; gap: 12px; }
 .zl-zahl .u { color: #b8660b; text-decoration: underline; }
 #zl .pills { margin: 0; }
 #zl .pills svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 5px; }
+.fotowahl > span { display: block; font-size: 13.5px; font-weight: 650; color: var(--muted); margin-bottom: 5px; }
+.fotokn { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.fotowahl .fotokn { margin-top: 0; }
+.fotokn .btn { flex: 1 1 140px; padding: 10px 8px; font-size: 14.5px; }
+.fotowahl-v { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.fotowahl-v img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; margin-top: 8px; }

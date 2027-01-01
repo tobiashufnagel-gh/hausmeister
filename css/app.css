@@ -212,6 +212,7 @@ table.cal { border-collapse: collapse; width: 100%; min-width: 640px; font-size:
 .wx-tage div { display: flex; flex-direction: column; background: var(--surface-2); border-radius: 10px; padding: 6px 4px; }
 .wx-tage b { font-size: 18px; }
 .wx-tage b.kalt { color: #2f6fb8; }
+.wx-st { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; padding: 8px 10px; background: var(--surface-2); border-radius: 10px; }
 .wx-tip { margin-top: 8px; font-size: 14.5px; }
 .wx-tip.erste { font-weight: 650; margin-top: 12px; }
 

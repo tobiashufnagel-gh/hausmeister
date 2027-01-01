@@ -458,7 +458,41 @@
         '<p style="margin-top:14px"><button class="btn primary block" data-a="readAdd" data-id="' + z.id + '">' + icon('plus') + 'Zählerstand eintragen</button></p>' +
         fotos + (hist ? '<div class="rows">' + hist + '</div>' : '') + '</div>';
     }).join('');
-    return cards ? '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">' + cards + '</div>' : '<div class="empty">Noch keine Zähler angelegt.</div>';
+    return (cards ? '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">' + cards + '</div>' : '<div class="empty">Noch keine Zähler angelegt.</div>') +
+      '<h2 class="sec">Bisherige Zählerstände einlesen</h2><div class="card"><p class="muted">Alte Ablesungen aus Excel oder einer Liste übernehmen: als CSV-Datei mit dem Datum in der ersten Spalte und je einer Spalte pro Zähler. Zähler, die es noch nicht gibt, werden angelegt.</p>' +
+      '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="csvVorlage">Vorlage herunterladen</button><button class="btn" data-a="csvImport">CSV einlesen</button></p>' +
+      '<input type="file" id="csvFile" accept=".csv,.txt,text/csv,text/plain" hidden></div>';
+  }
+  // Zählerstände aus CSV: erste Spalte Datum, weitere Spalten „Zählername (Einheit)“. Trennzeichen ; Tab oder Komma.
+  function csvReadings(text) {
+    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+    if (lines.length < 2) throw new Error('leer');
+    const sep = lines[0].includes(';') ? ';' : lines[0].includes('\t') ? '\t' : ',';
+    const cells = l => l.split(sep).map(c => c.trim().replace(/^"(.*)"$/, '$1').trim());
+    const datum = s => {
+      let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+      if (!m) { m = /^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?!\d)/.exec(s); if (m) m = [0, m[3].length === 2 ? '20' + m[3] : m[3], m[2], m[1]]; }
+      if (!m) return null;
+      const d = new Date(+m[1], +m[2] - 1, +m[3]);
+      return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? iso(d) : null;
+    };
+    const zahl = s => {
+      s = s.replace(/[\s']/g, '');
+      if (!s) return null;
+      if (s.includes(',')) s = sep === ',' ? s : s.replace(/\./g, '').replace(',', '.');
+      const n = Number(s);
+      return isFinite(n) && n >= 0 ? n : NaN;
+    };
+    const cols = cells(lines[0]).slice(1).map(h => { const m = /^(.*?)\s*[\(\[]\s*([^\)\]]*)\s*[\)\]]\s*$/.exec(h); return { name: (m ? m[1] : h).trim().slice(0, 60), einheit: m ? m[2].trim().slice(0, 10) : '' }; });
+    if (!cols.some(c => c.name)) throw new Error('kopf');
+    const rows = [];
+    let fehler = 0;
+    lines.slice(1).forEach(l => {
+      const c = cells(l), d = datum(c[0] || '');
+      if (!d) { fehler++; return; }
+      cols.forEach((col, i) => { if (!col.name) return; const n = zahl(c[i + 1] || ''); if (n == null) return; if (isNaN(n)) { fehler++; return; } rows.push({ col: i, datum: d, stand: n }); });
+    });
+    return { cols, rows, fehler };
   }
 
   // ----- Garten -----
@@ -1153,6 +1187,15 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     },
     pflImport: () => $('#pflFile').click(),
+    csvImport: () => $('#csvFile').click(),
+    csvVorlage: () => {
+      const kopf = ['Datum'].concat(S.zaehler.map(z => z.name + (z.einheit ? ' (' + z.einheit + ')' : '')));
+      const leer = S.zaehler.map(() => '').join(';');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['\uFEFF' + kopf.join(';') + '\r\n01.01.2026;' + leer + '\r\n02.01.2026;' + leer + '\r\n'], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'zaehlerstaende-vorlage.csv'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    },
     reset: () => {
       const y = window.HMSync, verbunden = y && y.code;
       if (!confirm('Wirklich ALLE Einträge auf diesem Gerät löschen und die Startdaten wiederherstellen?' + (verbunden ? '\n\nDie Verbindung zum Haushalt wird dabei getrennt; die Daten der anderen Geräte bleiben erhalten.' : ''))) return;
@@ -1357,6 +1400,40 @@
       };
       rd.readAsText(el.files[0]);
     }
+  });
+  // Bisherige Zählerstände (.csv) einlesen
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'csvFile' || !e.target.files[0]) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        let text;
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(rd.result); } catch (x) { text = new TextDecoder('windows-1252').decode(rd.result); } // Excel speichert oft nicht in UTF-8
+        const r = csvReadings(text);
+        if (!r.rows.length) throw new Error('leer');
+        const neuZ = r.cols.filter(c => c.name && !S.zaehler.some(z => z.name.toLowerCase() === c.name.toLowerCase()));
+        if (!confirm(r.rows.length + ' Zählerstände gefunden für: ' + r.cols.filter(c => c.name).map(c => c.name).join(', ') + '.' +
+          (neuZ.length ? '\n\nNeu angelegt werden: ' + neuZ.map(c => c.name + (c.einheit ? ' (' + c.einheit + ')' : '')).join(', ') + '.' : '') +
+          (r.fehler ? '\n\n' + r.fehler + ' Einträge sind unlesbar und werden übersprungen.' : '') + '\n\nJetzt einlesen?')) return;
+        const ids = r.cols.map(c => {
+          if (!c.name) return null;
+          let z = S.zaehler.find(x => x.name.toLowerCase() === c.name.toLowerCase());
+          if (!z) { z = { id: uid(), name: c.name, einheit: c.einheit, nummer: '' }; S.zaehler.push(z); }
+          return z.id;
+        });
+        const da = new Set(S.ablesungen.map(a => a.zaehlerId + '|' + a.datum));
+        let neu = 0;
+        r.rows.forEach(x => {
+          const k = ids[x.col] + '|' + x.datum;
+          if (da.has(k)) return; // für diesen Tag gibt es schon einen Stand
+          da.add(k); S.ablesungen.push({ id: uid(), zaehlerId: ids[x.col], datum: x.datum, stand: x.stand, notiz: '' }); neu++;
+        });
+        save(); render(true);
+        toast(neu + ' Zählerstände eingelesen' + (r.rows.length - neu ? ', ' + (r.rows.length - neu) + ' waren schon vorhanden' : ''), true);
+      } catch (err) { toast('Die Datei konnte nicht gelesen werden – bitte die Vorlage als Muster nehmen', true); }
+    };
+    rd.readAsArrayBuffer(e.target.files[0]);
+    e.target.value = '';
   });
   // Pflanzenliste (.json) einlesen – ersetzt die vorhandene Liste oder ergänzt sie
   document.addEventListener('change', e => {

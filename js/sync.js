@@ -99,6 +99,9 @@
   function connect() {
     if (st.unsub) st.unsub();
     st.unsub = st.api.onValue(ref('d'), onRemote, e => setStatus('error', e.message || String(e)));
+    // Messwert der eigenen Wetterstation: households/<Code>/hm/w = { t: °C, ts: Unix-Sekunden } (schreibt Home Assistant)
+    if (st.unsubW) st.unsubW();
+    st.unsubW = st.api.onValue(ref('w'), s => HM.station(s.val()), () => {});
   }
   async function start() {
     setStatus('connecting');
@@ -107,6 +110,8 @@
   }
   function leave() {
     if (st.unsub) st.unsub();
+    if (st.unsubW) st.unsubW();
+    st.unsubW = null; HM.station(null);
     st.unsub = null; st.code = null; st.base = {}; st.joining = false;
     lsSet(KEY, null); lsSet(KEY_BASE, null); lsSet(KEY_UPL, null);
     setStatus('ready');

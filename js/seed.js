@@ -137,7 +137,8 @@ window.SEED = function () {
     log: [],
     zaehler: [
       { id: id(), name: 'Strom', einheit: 'kWh', nummer: '' },
-      { id: id(), name: 'Wasser', einheit: 'm³', nummer: '' }
+      { id: id(), name: 'Hauptwasserzähler', einheit: 'm³', nummer: '' },
+      { id: 'zgarten', name: 'Gartenwasserzähler', einheit: 'm³', nummer: '' } // feste ID, damit die übrigen Start-IDs gleich bleiben
     ],
     ablesungen: [],
     pflanzen,

@@ -39,7 +39,7 @@
   // ---------- Speicher ----------
   const KEY = 'hausmeister.v1', KEY_IMG = 'hausmeister.plan', KEY_IMGT = 'hausmeister.planT';
   // Diese Listen werden im Haushalt abgeglichen (Eintrag für Eintrag). Der Name in den Einstellungen bleibt pro Gerät.
-  const COLLS = ['tasks', 'log', 'zaehler', 'ablesungen', 'pflanzen', 'projekte', 'reparaturen', 'muell', 'abfallinfo', 'meta'];
+  const COLLS = ['tasks', 'log', 'zaehler', 'ablesungen', 'pflanzen', 'projekte', 'reparaturen', 'muell', 'abfallinfo', 'geraete', 'notfall', 'meta'];
   const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { if (v == null || v === '') localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* voll */ } };
   const isDate = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s);
@@ -57,6 +57,14 @@
     });
     d.muell.forEach(k => { k.name = String(k.name || 'Abfuhrkalender'); k.termine = objs(k.termine).filter(e => isDate(e.d)).map(e => ({ d: e.d, t: String(e.t || 'Abfuhr') })); });
     d.abfallinfo.forEach(h => { h.titel = String(h.titel || 'Info'); });
+    d.geraete.forEach(g => { g.name = String(g.name || 'Gerät'); });
+    d.notfall.forEach(n => { n.titel = String(n.titel || 'Eintrag'); n.art = n.art === 'kontakt' ? 'kontakt' : 'ort'; });
+    // Einmalige Umstellung: aus „Wasser“ wird der Hauptwasserzähler, dazu kommt der Gartenwasserzähler.
+    if (!d.meta.some(m => m.id === 'zaehler2')) {
+      d.zaehler.forEach(z => { if (z.name === 'Wasser') z.name = 'Hauptwasserzähler'; });
+      if (!d.zaehler.some(z => z.id === 'zgarten' || /garten/i.test(z.name || ''))) d.zaehler.push({ id: 'zgarten', name: 'Gartenwasserzähler', einheit: 'm³', nummer: '' });
+      d.meta.push({ id: 'zaehler2' });
+    }
     if (!d.settings || typeof d.settings !== 'object') d.settings = {};
     if (typeof d.settings.name !== 'string') d.settings.name = '';
     d.tasks = d.tasks.filter(t => t.id != null);
@@ -348,7 +356,8 @@
         (l ? num(l.stand, 3) + ' ' + esc(z.einheit) + ' · ' + (alt === 0 ? 'heute' : 'vor ' + alt + ' Tagen') : 'noch kein Stand erfasst') +
         '</span></span><button class="btn sm' + (alt == null || alt >= 28 ? ' primary' : '') + '" data-a="readAdd" data-id="' + z.id + '">Ablesen</button></div>';
     }).join('');
-    return '<div class="head"><div><h1>' + gruss + '</h1><p>' + esc(datum) + '</p></div></div>' +
+    const gar = S.geraete.filter(g => { const t = garantieTage(g); return t != null && t >= 0 && t <= 60; });
+    return '<div class="head"><div><h1>' + gruss + '</h1><p>' + esc(datum) + '</p></div><a class="btn sos" href="#/notfall">Notfall</a></div>' +
       '<div class="tiles">' +
       '<a class="tile ' + (jetzt.length ? 'warn' : 'good') + '" href="#/heute"><b>' + jetzt.length + '</b><span>jetzt zu tun</span></a>' +
       '<a class="tile" href="#/heute"><b>' + bald.length + '</b><span>in den nächsten 14 Tagen</span></a>' +
@@ -358,6 +367,8 @@
       (jHaus.length ? '<h2 class="sec">Haus – jetzt zu tun <span>' + jHaus.length + '</span></h2><div class="stack">' + jHaus.map(x => taskCard(x.t, x.st)).join('') + '</div>' : '') +
       (jGarten.length ? '<h2 class="sec">Garten – jetzt zu tun <span>' + jGarten.length + '</span></h2><div class="stack">' + jGarten.map(x => taskCard(x.t, x.st)).join('') + '</div>' : '') +
       (bald.length ? '<h2 class="sec">Demnächst <span>' + bald.length + '</span></h2><div class="stack">' + bald.map(x => taskCard(x.t, x.st)).join('') + '</div>' : '') +
+      wxCard() +
+      (gar.length ? '<h2 class="sec">Garantie läuft ab</h2><div class="card">' + gar.map(g => '<div class="row"><button class="grow" data-a="ger" data-id="' + esc(g.id) + '"><b>' + esc(g.name) + '</b><br><span class="muted small">bis ' + fmtDate(g.garantie) + ' · noch ' + garantieTage(g) + ' Tage</span></button></div>').join('') + '</div>' : '') +
       (mt.length ? '<h2 class="sec">Müllabfuhr</h2><div class="card">' + mt.map(muellRow).join('') + '</div>' : '') +
       (rep.length ? '<h2 class="sec">Offene Reparaturen <span>' + rep.length + '</span></h2><div class="stack">' + rep.slice(0, 5).map(repCard).join('') + '</div>' : '') +
       '<h2 class="sec">Zählerstände</h2><div class="card">' + (meters ||'<span class="muted">Noch keine Zähler angelegt.</span>') + '</div>' +
@@ -367,12 +378,13 @@
 
   V.haus = () => {
     const offen = repOffen().length;
-    const tabs = [['wartung', 'Wartung'], ['reparatur', 'Reparaturen' + (offen ? ' (' + offen + ')' : '')], ['zaehler', 'Zähler'], ['muell', 'Müll']];
+    const tabs = [['wartung', 'Wartung'], ['reparatur', 'Reparaturen' + (offen ? ' (' + offen + ')' : '')], ['zaehler', 'Zähler'], ['geraete', 'Geräte'], ['muell', 'Müll']];
     if (!tabs.some(t => t[0] === ui.hausTab)) ui.hausTab = 'wartung';
     const T = {
       wartung: ['Wartung im Blick behalten', '<button class="btn primary" data-a="taskNew" data-id="haus">' + icon('plus') + 'Aufgabe</button>', hausWartung],
       reparatur: ['Was kaputt ist und gemacht werden muss', '<button class="btn primary" data-a="repNew">' + icon('plus') + 'Reparatur</button>', hausRep],
       zaehler: ['Ablesen, Verbrauch im Blick behalten', '<button class="btn" data-a="meterNew">' + icon('plus') + 'Zähler</button>', zaehlerBody],
+      geraete: ['Modell, Seriennummer, Garantie, Ersatzteile', '<button class="btn primary" data-a="gerNew">' + icon('plus') + 'Gerät</button>', hausGeraete],
       muell: ['Abfuhrtermine und Wertstoffhöfe', '', hausMuell]
     }[ui.hausTab];
     return '<div class="head"><div><h1>Haus</h1><p>' + T[0] + '</p></div>' + T[1] + '</div>' +
@@ -624,7 +636,7 @@
     return '<div class="head"><div><h1>Mehr</h1><p>Einstellungen und Datensicherung</p></div></div>' +
       '<div class="card"><form class="f" data-f="settings"><label>Dein Name (für die Begrüßung und das Protokoll)<input name="name" value="' + esc(S.settings.name) + '" autocomplete="given-name"></label>' +
       '<div class="acts"><button class="btn primary">Speichern</button></div></form></div>' +
-      syncCard() +
+      syncCard() + wxSettings() +
       '<h2 class="sec">Datensicherung</h2><div class="card"><p class="muted">Auf diesem Gerät liegen ' + kb + ' kB Daten und ' + S.log.length + ' Protokolleinträge. Mit einer Sicherungsdatei kannst du sie zusätzlich aufbewahren. Zählerfotos sind nicht in der Datei enthalten.</p>' +
       '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="export">Sicherung herunterladen</button><button class="btn" data-a="import">Sicherung einspielen</button></p>' +
       '<input type="file" id="importFile" accept="application/json,.json" hidden></div>' +
@@ -633,6 +645,168 @@
         : '<p class="muted">Noch nichts protokolliert.</p>') + '</div>' +
       '<h2 class="sec">Zurücksetzen</h2><div class="card"><p class="muted">Löscht alle Einträge und stellt die Startdaten wieder her.</p><p style="margin-top:12px"><button class="btn danger" data-a="reset">Alles zurücksetzen</button></p></div>';
   };
+
+  // ----- Wetter & Frostwarnung -----
+  // Aktuelle Temperatur: zuerst die eigene Wetterstation (kommt über Home Assistant in den Haushalt), sonst der Wetterdienst.
+  // Die Vorhersage für die nächsten Nächte kommt immer vom Wetterdienst (Open-Meteo, kostenlos, ohne Anmeldung).
+  const KEY_WX = 'hausmeister.wx', KEY_ST = 'hausmeister.station';
+  let wxBusy = false, ortHits = null, station = null;
+  try { station = JSON.parse(lsGet(KEY_ST)); } catch (e) { /* keine */ }
+  const ort = () => S.meta.find(x => x.id === 'ort');
+  const grad = v => num(v, 1) + ' °C';
+  const stationOk = () => !!station && isNum(station.t) && isNum(station.ts) && Date.now() - station.ts * 1000 < 2 * 3600e3;
+  function wxData() { try { const c = JSON.parse(lsGet(KEY_WX)), o = ort(); return c && o && c.lat === o.lat && c.lon === o.lon ? c : null; } catch (e) { return null; } }
+  async function wxLoad(force) {
+    const o = ort();
+    if (!o || wxBusy) return;
+    const c = wxData();
+    if (force !== true && c && Date.now() - c.t < 3600e3) return;
+    wxBusy = true;
+    try {
+      const j = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + o.lat + '&longitude=' + o.lon + '&timezone=Europe%2FBerlin&current=temperature_2m&daily=temperature_2m_min,temperature_2m_max,precipitation_sum&forecast_days=4').then(r => r.json());
+      if (j && j.daily && Array.isArray(j.daily.temperature_2m_min)) {
+        lsSet(KEY_WX, JSON.stringify({ t: Date.now(), lat: o.lat, lon: o.lon, cur: j.current ? j.current.temperature_2m : null, d: j.daily }));
+        if (route().name === 'heute') render(true);
+      }
+    } catch (e) { /* ohne Netz: später erneut */ } finally { wxBusy = false; }
+  }
+  function wxCard() {
+    const o = ort(), c = wxData(), stOk = stationOk();
+    if (!o && !stOk) return '<h2 class="sec">Frostwarnung</h2><div class="card"><p class="muted">Gib unter „Mehr“ euren Ort an – dann warnt die App vor Frost und erinnert bei Hitze ans Gießen.</p><p style="margin-top:10px"><a class="btn sm" href="#/mehr">Ort einstellen</a></p></div>';
+    if (o && (!c || Date.now() - c.t > 3600e3)) setTimeout(wxLoad, 300);
+    const cur = stOk ? station.t : c && isNum(c.cur) ? c.cur : null;
+    const d = c && c.d, m = new Date().getMonth() + 1, tips = [];
+    const mins = d ? d.temperature_2m_min.slice(0, 3) : [], maxs = d ? (d.temperature_2m_max || []).slice(0, 3) : [];
+    let minN = null, minTag = 0;
+    mins.forEach((v, i) => { if (isNum(v) && (minN == null || v < minN)) { minN = v; minTag = i; } });
+    const tag = ['heute', 'morgen', 'übermorgen'][minTag];
+    const frostJetzt = cur != null && cur <= 0, frostBald = minN != null && minN <= 0;
+    let level = '';
+    if (frostJetzt || frostBald) {
+      level = 'frost';
+      tips.push(frostJetzt ? 'Es friert gerade (' + grad(cur) + ').' + (frostBald ? ' Tiefstwert ' + tag + ': ' + grad(minN) + '.' : '') : 'Frost angesagt: ' + tag + ' bis ' + grad(minN) + '.');
+      if (m >= 4 && m <= 5) tips.push('Spätfrost: Obstblüte und frisch Gepflanztes über Nacht mit Vlies abdecken, Kübelpflanzen an die Hauswand stellen.');
+      else if (m >= 9 && m <= 11) tips.push('Außenwasserhahn absperren und entleeren, Gartenschlauch leeren, Kübelpflanzen einräumen oder einpacken.');
+      else if (m >= 6 && m <= 8) tips.push('Empfindliche Pflanzen über Nacht abdecken.');
+      else tips.push('Außenwasser abgesperrt und entleert? Immergrüne an frostfreien Tagen gießen, Streugut bereithalten.');
+    } else if ((minN != null && minN <= 3) || (cur != null && cur <= 3)) {
+      level = 'boden';
+      tips.push(minN != null && minN <= 3 ? 'Bodenfrost möglich: ' + tag + ' bis ' + grad(minN) + '. Empfindliche Pflanzen abdecken.' : 'Nur noch ' + grad(cur) + ' – Bodenfrost möglich.');
+    }
+    const hot = maxs.filter(isNum), regen = d && d.precipitation_sum ? d.precipitation_sum.slice(0, 3).filter(isNum).reduce((a, b) => a + b, 0) : null;
+    if (hot.length && Math.max.apply(null, hot) >= 30 && regen != null && regen < 2) {
+      level = level || 'hitze';
+      tips.push('Hitze bis ' + grad(Math.max.apply(null, hot)) + ' ohne nennenswerten Regen: morgens oder abends durchdringend gießen, Rasen nicht zu kurz mähen.');
+    }
+    const alt = stOk ? Math.max(0, Math.round((Date.now() - station.ts * 1000) / 60000)) : null;
+    const quelle = stOk ? 'eigene Wetterstation · ' + (alt < 2 ? 'gerade eben' : 'vor ' + alt + ' Min.') : o ? 'Wetterdienst für ' + esc(o.n) : '';
+    const tage = mins.map((v, i) => isNum(v) ? '<div><span class="muted small">' + ['Heute', 'Morgen', 'Übermorgen'][i] + '</span><b class="' + (v <= 0 ? 'kalt' : '') + '">' + num(v, 0) + '°</b><span class="muted small">bis ' + (isNum(maxs[i]) ? num(maxs[i], 0) + '°' : '–') + '</span></div>' : '').join('');
+    return '<h2 class="sec">Wetter</h2><div class="card wx ' + level + '"><div class="wx-top"><div class="wx-cur">' + (cur != null ? grad(cur) : '–') + '</div><div class="muted small">Außentemperatur<br>' + quelle + '</div></div>' +
+      (tage ? '<div class="wx-tage">' + tage + '</div>' : o ? '<p class="muted small" style="margin-top:8px">Vorhersage wird geladen …</p>' : '<p class="muted small" style="margin-top:8px">Für die Vorhersage der nächsten Nächte bitte unter „Mehr“ den Ort angeben.</p>') +
+      tips.map((t, i) => '<p class="wx-tip' + (i === 0 ? ' erste' : '') + '">' + esc(t) + '</p>').join('') + '</div>';
+  }
+  function wxSettings() {
+    const o = ort(), stOk = stationOk();
+    return '<h2 class="sec">Frostwarnung</h2><div class="card">' +
+      (o ? '<p>Ort: <b>' + esc(o.n) + '</b></p><p class="muted small" style="margin-top:6px">Die Vorhersage kommt vom freien Wetterdienst Open-Meteo. Dorthin wird nur die ungefähre Lage (auf etwa 1 km gerundet) geschickt.</p><p style="margin-top:10px"><button class="btn sm" data-a="ortReset">Ort ändern</button></p>'
+        : '<form class="f" data-f="ort"><label>Euer Ort (für die Frost- und Hitzewarnung)<input name="q" placeholder="Ort oder Postleitzahl" maxlength="40" required></label><div class="acts"><button class="btn primary">Suchen</button></div></form>' +
+          (ortHits ? (ortHits.length ? '<div class="pills" style="margin-top:10px">' + ortHits.map((h, i) => '<button data-a="ortPick" data-id="' + i + '">' + esc(h.name + (h.admin1 ? ', ' + h.admin1 : '') + (h.country_code && h.country_code !== 'DE' ? ' (' + h.country_code + ')' : '')) + '</button>').join('') + '</div>' : '<p class="muted small" style="margin-top:10px">Nichts gefunden.</p>') : '') +
+          '<p class="muted small" style="margin-top:10px">Die Suche und die Vorhersage laufen über den freien Wetterdienst Open-Meteo. Der Ort wird im Haushalt gespeichert, nicht im öffentlichen Code.</p>') +
+      '<p class="muted small" style="margin-top:10px">' + (stOk ? 'Die eigene Wetterstation liefert Daten: ' + grad(station.t) + '.' : 'Keine eigene Wetterstation verbunden – die aktuelle Temperatur kommt vom Wetterdienst.') + '</p></div>';
+  }
+
+  // ----- Notfall-Karte -----
+  const telNr = t => String(t || '').replace(/[^\d+]/g, '');
+  const NF_ORTE = ['Hauptwasserhahn', 'Sicherungskasten', 'Heizungs-Notschalter', 'Gas-Absperrhahn', 'Feuerlöscher'];
+  const NF_KONTAKTE = ['Installateur (Wasser)', 'Elektriker', 'Heizungsbauer', 'Störung Strom / Wasser', 'Versicherung'];
+  V.notfall = () => {
+    const orte = S.notfall.filter(n => n.art !== 'kontakt'), kont = S.notfall.filter(n => n.art === 'kontakt');
+    const vor = (list, have, art) => { const f = list.filter(t => !have.some(o => o.titel === t)); return f.length ? '<div class="pills" style="margin-top:10px">' + f.map(t => '<button data-a="nfNew" data-id="' + art + '" data-t="' + esc(t) + '">+ ' + esc(t) + '</button>').join('') + '</div>' : ''; };
+    return '<a class="back" href="#/heute">' + icon('chev') + 'Heute</a>' +
+      '<div class="head"><div><h1>Notfall</h1><p>Was ist wo – und wen rufe ich an?</p></div></div>' +
+      '<div class="tiles"><a class="tile sos" href="tel:112"><b>112</b><span>Feuerwehr · Rettungsdienst</span></a><a class="tile" href="tel:110"><b>110</b><span>Polizei</span></a></div>' +
+      '<h2 class="sec">Absperren & Abschalten</h2>' +
+      (orte.length ? '<div class="grid">' + orte.map(n => '<div class="card nf"><div class="nf-top"><b>' + esc(n.titel) + '</b><button class="x" data-a="nf" data-id="' + esc(n.id) + '" aria-label="Bearbeiten">' + icon('edit') + '</button></div>' +
+        (n.text ? '<p class="prose">' + esc(n.text) + '</p>' : '') +
+        (n.foto ? '<button class="nf-foto" data-a="bild" data-id="' + esc(n.foto) + '" data-t="' + esc(n.titel) + '"><img data-foto="' + esc(n.foto) + '" alt="Foto: ' + esc(n.titel) + '"></button>' : '') + '</div>').join('') + '</div>'
+        : '<div class="empty">Noch nichts eingetragen. Geh einmal mit dem Handy durchs Haus und halte fest, wo Wasser, Strom und Heizung abgestellt werden – am besten mit Foto.</div>') +
+      vor(NF_ORTE, orte, 'ort') +
+      '<p style="margin-top:12px"><button class="btn block" data-a="nfNew" data-id="ort">' + icon('plus') + 'Eintrag hinzufügen</button></p>' +
+      '<h2 class="sec">Wichtige Nummern</h2>' +
+      (kont.length ? '<div class="card"><div class="rows" style="margin-top:0;border-top:0">' + kont.map(n => '<div class="row"><button class="grow" data-a="nf" data-id="' + esc(n.id) + '"><b>' + esc(n.titel) + '</b><br><span class="muted small">' + esc([n.tel, n.text].filter(Boolean).join(' · ')) + '</span></button>' +
+        (telNr(n.tel) ? '<a class="btn sm primary" href="tel:' + telNr(n.tel) + '">Anrufen</a>' : '') + '</div>').join('') + '</div></div>'
+        : '<div class="empty">Noch keine Nummern hinterlegt.</div>') +
+      vor(NF_KONTAKTE, kont, 'kontakt') +
+      '<p style="margin-top:12px"><button class="btn block" data-a="nfNew" data-id="kontakt">' + icon('plus') + 'Nummer hinzufügen</button></p>';
+  };
+  function nfForm(n, art, titel) {
+    art = n ? n.art : art;
+    ui.ctx = { nfId: n ? n.id : null, nfArt: art };
+    formSheet(n ? 'Eintrag bearbeiten' : art === 'kontakt' ? 'Neue Nummer' : 'Neuer Eintrag', 'nf', art === 'kontakt' ? [
+      { name: 'titel', label: 'Wer?', value: n ? n.titel : titel, required: true, ph: 'z. B. Installateur' },
+      { name: 'tel', label: 'Telefonnummer', type: 'tel', value: n && n.tel, required: true },
+      { name: 'text', label: 'Notiz (Name, Kundennummer, Zeiten)', value: n && n.text }
+    ] : [
+      { name: 'titel', label: 'Was?', value: n ? n.titel : titel, required: true, ph: 'z. B. Hauptwasserhahn' },
+      { name: 'text', label: 'Wo genau – und was ist zu tun?', type: 'textarea', value: n && n.text },
+      { name: 'foto', label: n && n.foto ? 'Foto ersetzen (optional)' : 'Foto (optional)', type: 'foto' }
+    ], { del: n ? 'nfDel' : null });
+  }
+
+  // ----- Gerätepass -----
+  const garantieTage = g => isDate(g.garantie) ? days(today(), parse(g.garantie)) : null;
+  function hausGeraete() {
+    const list = S.geraete.slice().sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    return (list.length ? '<div class="grid">' + list.map(g => {
+      const gt = garantieTage(g);
+      return '<button class="card ger" data-a="ger" data-id="' + esc(g.id) + '"><b>' + esc(g.name) + '</b>' +
+        '<span class="muted small">' + esc([g.hersteller, g.modell].filter(Boolean).join(' ') || 'Modell nicht hinterlegt') + (g.ort ? ' · ' + esc(g.ort) : '') + '</span>' +
+        (gt != null ? '<span><span class="chip ' + (gt < 0 ? '' : gt <= 60 ? 'st-bald' : 'green') + '">' + (gt < 0 ? 'Garantie abgelaufen' : 'Garantie bis ' + fmtDate(g.garantie)) + '</span></span>' : '') + '</button>';
+    }).join('') + '</div>'
+      : '<div class="empty">Noch keine Geräte. Hier stehen Modell, Seriennummer, Garantie und das passende Verbrauchsmaterial – griffbereit, wenn etwas kaputtgeht oder ein Filter bestellt werden muss.</div>') +
+      '<p style="margin-top:12px"><button class="btn block" data-a="gerImport">Geräteliste importieren (.json)</button></p><input type="file" id="gerFile" accept="application/json,.json" hidden>';
+  }
+  function gerSheet(id) {
+    const g = S.geraete.find(x => x.id === id); if (!g) return;
+    ui.ctx = { gerId: id };
+    const gt = garantieTage(g), tasks = S.tasks.filter(t => t.geraetId === id);
+    const zeile = (l, v) => v ? '<div class="row"><span class="muted" style="min-width:110px">' + l + '</span><span class="grow">' + esc(v) + '</span></div>' : '';
+    openSheet(g.name,
+      '<div class="rows" style="margin-top:0">' + zeile('Hersteller', g.hersteller) + zeile('Modell', g.modell) + zeile('Seriennr.', g.serie) + zeile('Standort', g.ort) +
+      zeile('Gekauft', isDate(g.kauf) ? fmtDate(g.kauf) : '') + zeile('Garantie', isDate(g.garantie) ? 'bis ' + fmtDate(g.garantie) + (gt < 0 ? ' (abgelaufen)' : gt <= 60 ? ' (noch ' + gt + ' Tage)' : '') : '') + '</div>' +
+      (g.verbrauch ? '<div class="box"><h4>Verbrauchsmaterial</h4><p class="prose">' + esc(g.verbrauch) + '</p></div>' : '') +
+      (g.notiz ? '<div class="box"><h4>Notiz</h4><p class="prose">' + esc(g.notiz) + '</p></div>' : '') +
+      (g.foto ? '<p class="foto-gross"><img data-foto="' + esc(g.foto) + '" alt="Foto: ' + esc(g.name) + '"></p>' : '') +
+      (tasks.length ? '<h2 class="sec" style="margin-left:0">Wartung dazu</h2><div class="stack">' + tasks.map(t => taskCard(t)).join('') + '</div>' : '') +
+      '<p style="margin-top:16px;display:flex;gap:10px">' + (safeUrl(g.link || '') ? '<a class="btn" style="flex:1" href="' + esc(g.link) + '" target="_blank" rel="noopener noreferrer">' + icon('link') + 'Anleitung</a>' : '') +
+      '<button class="btn" style="flex:1" data-a="gerEdit">' + icon('edit') + 'Bearbeiten</button></p>');
+    hydrateFotos();
+  }
+  function gerForm(g) {
+    ui.ctx = { gerId: g ? g.id : null };
+    const orte = [...new Set(S.geraete.map(x => x.ort).filter(Boolean))];
+    formSheet(g ? 'Gerät bearbeiten' : 'Neues Gerät', 'ger', [
+      { name: 'name', label: 'Bezeichnung', value: g && g.name, required: true, ph: 'z. B. Lüftungsanlage' },
+      [{ name: 'hersteller', label: 'Hersteller', value: g && g.hersteller }, { name: 'modell', label: 'Modell', value: g && g.modell }],
+      [{ name: 'serie', label: 'Seriennummer', value: g && g.serie }, { name: 'ort', label: 'Standort', value: g && g.ort, list: orte }],
+      [{ name: 'kauf', label: 'Gekauft am', type: 'date', value: g && g.kauf }, { name: 'garantie', label: 'Garantie bis', type: 'date', value: g && g.garantie }],
+      { name: 'verbrauch', label: 'Verbrauchsmaterial (Filtertyp, Ersatzteile)', type: 'textarea', value: g && g.verbrauch },
+      { name: 'link', label: 'Anleitung (Link)', type: 'url', value: g && g.link, ph: 'https://…' },
+      { name: 'notiz', label: 'Notiz', type: 'textarea', value: g && g.notiz },
+      { name: 'foto', label: g && g.foto ? 'Foto ersetzen (optional)' : 'Foto vom Typenschild (optional)', type: 'foto' }
+    ], { del: g ? 'gerDel' : null });
+  }
+  // Foto aus einem Formular verkleinern, ablegen und am Eintrag vermerken; danach geht es mit fertig() weiter.
+  function withFoto(fd, item, fertig) {
+    const file = fd.get('foto');
+    if (!file || !file.size) { fertig(); return; }
+    const bid = item.id + '_' + Date.now().toString(36);
+    scaleImage(file, 1280, 0.7).then(data => blobs.put(bid, data)).then(() => {
+      if (item.foto) dropFoto(item.foto);
+      item.foto = bid; fertig();
+      if (window.HMSync) window.HMSync.queueBlob(bid);
+    }).catch(err => { toast((err && err.message === 'gross' ? imgError(err) : 'Das Foto konnte nicht gespeichert werden') + ' – der Eintrag wurde ohne Foto gespeichert', true); fertig(); });
+  }
 
   // ----- Gemeinsam nutzen (Abgleich im Haushalt) -----
   const codeText = c => (c.match(/.{1,5}/g) || []).join('-');
@@ -654,6 +828,7 @@
     if (planImg && !planMeta()) { const t = Date.now(); S.meta.push({ id: 'plan', t }); lsSet(KEY_IMGT, String(t)); saveLocal(); }
     if (planImg) y.queueBlob('plan');
     S.ablesungen.forEach(a => { if (a.foto) y.queueBlob(a.id); });
+    S.notfall.concat(S.geraete).forEach(x => { if (x.foto) y.queueBlob(x.foto); });
   }
   function joinCode(raw) {
     const code = String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, ''), y = window.HMSync;
@@ -697,7 +872,7 @@
         '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="export">Sicherung herunterladen</button><button class="btn danger" data-a="reset">Alles zurücksetzen</button></p>' +
         '<p class="muted small" style="margin-top:10px">' + esc(err && err.message) + '</p></div>';
     }
-    const active = r.name === 'projekt' ? 'projekte' : r.name;
+    const active = r.name === 'projekt' ? 'projekte' : r.name === 'notfall' ? 'heute' : r.name;
     $('#nav').innerHTML = '<div class="brand"><img src="icon.svg" alt="">Hausmeister</div>' + NAV.map(x =>
       '<a href="#/' + x[0] + '" class="' + (active === x[0] ? 'on' : '') + '"' + (active === x[0] ? ' aria-current="page"' : '') + '>' + icon(x[0]) + '<span>' + x[1] + '</span>' +
       (x[0] === 'heute' && n ? '<span class="badge">' + n + '</span>' : '') + '</a>').join('');
@@ -705,6 +880,8 @@
     window.scrollTo(0, keepScroll ? y : 0);
     planFilter();
     hydrateFotos();
+    const on = document.querySelector('.tabs .on'); // aktiven Reiter sichtbar halten, falls die Leiste scrollt
+    if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 40;
   }
   // Wichtige Meldungen (z. B. Speicherfehler) bleiben stehen und werden nicht von Erfolgsmeldungen überschrieben.
   function toast(msg, wichtig) {
@@ -747,10 +924,13 @@
     ui.ctx = { taskId: id };
     const st = status(t);
     const hist = S.log.filter(l => l.taskId === id).sort((a, b) => a.datum < b.datum ? 1 : -1);
+    const ger = t.geraetId && S.geraete.find(g => g.id === t.geraetId);
     openSheet(t.titel,
       '<p style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip st-' + st.state + '">' + esc(stLabel(st)) + '</span><span class="chip">' + esc(t.kat) + '</span>' + (rhythm(t) ? '<span class="chip">' + esc(rhythm(t)) + '</span>' : '') + '</p>' +
       (t.anleitung ? '<div class="box"><h4>So geht’s</h4><p class="prose">' + esc(t.anleitung) + '</p></div>' : '') +
       (t.material ? '<div class="box"><h4>Material</h4><p>' + esc(t.material) + '</p></div>' : '') +
+      (ger ? '<div class="box"><h4>Gerät: ' + esc(ger.name) + '</h4><p class="prose">' + esc([[ger.hersteller, ger.modell].filter(Boolean).join(' '), ger.verbrauch].filter(Boolean).join('\n') || 'Noch keine Angaben hinterlegt.') + '</p>' +
+        '<p style="margin-top:8px"><button class="btn sm" data-a="ger" data-id="' + esc(ger.id) + '">Zum Gerätepass</button></p></div>' : '') +
       '<form class="f" data-f="done"><div class="two">' + field({ name: 'datum', label: 'Erledigt am', type: 'date', value: iso(today()), required: true }) +
       field({ name: 'notiz', label: 'Notiz (optional)', ph: 'z. B. Filter F7 getauscht' }) + '</div>' +
       '<div class="acts"><button class="btn primary">' + icon('check') + 'Als erledigt eintragen</button></div></form>' +
@@ -769,7 +949,8 @@
       { name: 'monate', label: 'Nur in diesen Monaten (leer = ganzjährig)', type: 'monate', value: t && t.monate },
       { name: 'anleitung', label: 'Anleitung', type: 'textarea', value: t && t.anleitung },
       { name: 'material', label: 'Material', value: t && t.material }
-    ], { del: t ? 'taskDel' : null });
+    ].concat(ui.ctx.bereich === 'haus' && S.geraete.length ? [{ name: 'geraet', label: 'Gehört zu Gerät', type: 'select', value: (t && t.geraetId) || '', options: [['', '– kein Gerät –']].concat(S.geraete.map(g => [g.id, g.name])) }] : []),
+    { del: t ? 'taskDel' : null });
   }
 
   // ----- Pflanzen-Detail -----
@@ -863,6 +1044,33 @@
       hydrateFotos();
     },
     hausTab: el => { ui.hausTab = el.dataset.id; render(true); },
+    bild: el => { openSheet(el.dataset.t || 'Foto', '<p class="foto-gross"><img data-foto="' + esc(el.dataset.id) + '" alt=""></p>'); hydrateFotos(); },
+    nf: el => nfForm(S.notfall.find(n => n.id === el.dataset.id)),
+    nfNew: el => nfForm(null, el.dataset.id === 'kontakt' ? 'kontakt' : 'ort', el.dataset.t || ''),
+    nfDel: () => {
+      if (!confirm('Diesen Eintrag löschen?')) return;
+      const n = S.notfall.find(x => x.id === ui.ctx.nfId);
+      if (n && n.foto) dropFoto(n.foto);
+      S.notfall = S.notfall.filter(x => x.id !== ui.ctx.nfId); done('Gelöscht');
+    },
+    ger: el => { ui.hausTab = 'geraete'; gerSheet(el.dataset.id); },
+    gerNew: () => gerForm(null),
+    gerEdit: () => gerForm(S.geraete.find(g => g.id === ui.ctx.gerId)),
+    gerDel: () => {
+      if (!confirm('Dieses Gerät löschen?')) return;
+      const g = S.geraete.find(x => x.id === ui.ctx.gerId);
+      if (g && g.foto) dropFoto(g.foto);
+      S.tasks.forEach(t => { if (t.geraetId === ui.ctx.gerId) delete t.geraetId; });
+      S.geraete = S.geraete.filter(x => x.id !== ui.ctx.gerId); done('Gelöscht');
+    },
+    gerImport: () => $('#gerFile').click(),
+    ortPick: el => {
+      const h = (ortHits || [])[Number(el.dataset.id)]; if (!h) return;
+      S.meta = S.meta.filter(x => x.id !== 'ort');
+      S.meta.push({ id: 'ort', n: h.name, lat: Math.round(h.latitude * 100) / 100, lon: Math.round(h.longitude * 100) / 100 });
+      ortHits = null; save(); render(true); wxLoad(true); toast('Ort gespeichert');
+    },
+    ortReset: () => { S.meta = S.meta.filter(x => x.id !== 'ort'); lsSet(KEY_WX, ''); save(); render(true); },
     rep: el => repForm(S.reparaturen.find(r => r.id === el.dataset.id)),
     repNew: () => repForm(null),
     repDel: () => { if (!confirm('Reparatur löschen?')) return; S.reparaturen = S.reparaturen.filter(r => r.id !== ui.ctx.repId); done('Gelöscht'); },
@@ -972,6 +1180,7 @@
       if (!t) { t = { id: uid(), bereich: ui.ctx.bereich }; S.tasks.push(t); }
       Object.assign(t, data); delete t.tage; delete t.monate;
       if (tage > 0) t.tage = tage; if (monate.length) t.monate = monate;
+      if (fd.get('geraet')) t.geraetId = fd.get('geraet'); else if (fd.has('geraet')) delete t.geraetId;
       done('Gespeichert');
     },
     plant: fd => {
@@ -1020,6 +1229,32 @@
       done('Gespeichert');
     },
     join: fd => joinCode(fd.get('code')),
+    nf: fd => {
+      let n = S.notfall.find(x => x.id === ui.ctx.nfId);
+      const neu = !n;
+      if (!n) n = { id: uid(), art: ui.ctx.nfArt };
+      Object.assign(n, { titel: fd.get('titel').trim(), text: (fd.get('text') || '').trim() });
+      if (n.art === 'kontakt') n.tel = fd.get('tel').trim();
+      withFoto(fd, n, () => { if (neu) S.notfall.push(n); done('Gespeichert'); });
+    },
+    ger: fd => {
+      const link = fd.get('link').trim();
+      if (link && !safeUrl(link)) { toast('Der Link muss mit http:// oder https:// beginnen'); return; }
+      let g = S.geraete.find(x => x.id === ui.ctx.gerId);
+      const neu = !g;
+      if (!g) g = { id: uid() };
+      Object.assign(g, { name: fd.get('name').trim(), hersteller: fd.get('hersteller').trim(), modell: fd.get('modell').trim(), serie: fd.get('serie').trim(), ort: fd.get('ort').trim(),
+        kauf: fd.get('kauf'), garantie: fd.get('garantie'), verbrauch: fd.get('verbrauch').trim(), link, notiz: fd.get('notiz').trim() });
+      withFoto(fd, g, () => { if (neu) S.geraete.push(g); save(); render(true); gerSheet(g.id); toast('Gespeichert'); });
+    },
+    ort: fd => {
+      const q = fd.get('q').trim();
+      if (q.length < 2) return;
+      const geo = cc => fetch('https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) + '&count=10&language=de&format=json' + (cc ? '&countryCode=' + cc : '')).then(r => r.json()).then(j => j.results || []);
+      const rank = c => ({ DE: 0, AT: 1, CH: 2 }[c] == null ? 3 : { DE: 0, AT: 1, CH: 2 }[c]);
+      (/^\d{5}$/.test(q) ? geo('DE') : geo()).then(a => { ortHits = a.sort((x, y) => rank(x.country_code) - rank(y.country_code)).slice(0, 6); render(true); },
+        () => toast('Keine Verbindung zum Wetterdienst – bitte später noch einmal', true));
+    },
     meter: fd => {
       let z = S.zaehler.find(x => x.id === ui.ctx.meterId);
       if (!z) { z = { id: uid() }; S.zaehler.push(z); }
@@ -1080,6 +1315,31 @@
       };
       rd.readAsText(el.files[0]);
     }
+  });
+  // Geräteliste (.json) einlesen – z. B. aus dem Anlagen-Steckbrief erzeugt
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'gerFile' || !e.target.files[0]) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const j = JSON.parse(rd.result), list = Array.isArray(j) ? j : j && j.geraete;
+        if (!Array.isArray(list)) throw new Error('Format');
+        const txt = v => typeof v === 'string' ? v.trim().slice(0, 2000) : '';
+        let neu = 0;
+        list.forEach(x => {
+          if (!x || typeof x !== 'object' || !txt(x.name)) return;
+          if (S.geraete.some(g => g.name === txt(x.name))) return; // schon vorhanden
+          const link = txt(x.link);
+          S.geraete.push({ id: uid(), name: txt(x.name), hersteller: txt(x.hersteller), modell: txt(x.modell), serie: txt(x.serie), ort: txt(x.ort),
+            kauf: isDate(x.kauf) ? x.kauf : '', garantie: isDate(x.garantie) ? x.garantie : '', verbrauch: txt(x.verbrauch), link: safeUrl(link) ? link : '', notiz: txt(x.notiz) });
+          neu++;
+        });
+        save(); render(true);
+        toast(neu ? neu + (neu === 1 ? ' Gerät' : ' Geräte') + ' importiert' : 'Alle Geräte aus der Datei sind schon vorhanden');
+      } catch (err) { toast('Das ist keine gültige Geräteliste', true); }
+    };
+    rd.readAsText(e.target.files[0]);
+    e.target.value = '';
   });
   // Abfuhrkalender (.ics) einlesen
   document.addEventListener('change', e => {
@@ -1147,6 +1407,12 @@
     set(next) { next.settings = S.settings; next.v = S.v; S = norm(next); saveLocal(); syncPlanImg(); render(true); },
     status() { if (route().name === 'mehr' && !(document.activeElement && document.activeElement.form)) render(true); },
     toast,
+    // Messwert der eigenen Wetterstation (von Home Assistant in den Haushalt geschrieben)
+    station(v) {
+      station = v && typeof v === 'object' && isNum(v.t) && isNum(v.ts) ? { t: v.t, ts: v.ts } : null;
+      lsSet(KEY_ST, station ? JSON.stringify(station) : '');
+      if (route().name === 'heute') render(true);
+    },
     // Daten für das Hochladen: Luftbild nur, wenn es von diesem Gerät stammt bzw. dem Haushaltsstand entspricht
     async blobData(id) {
       if (id !== 'plan') return blobs.local(id);

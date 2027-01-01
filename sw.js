@@ -1,6 +1,6 @@
 // Offline-Cache: Netz zuerst, aber höchstens WAIT ms warten – danach (oder bei Ausfall) aus dem Cache.
-const CACHE = 'hausmeister-20270101-1844';
-const FILES = ['./', 'index.html', 'css/app.css', 'js/pflanzen.js', 'js/seed.js', 'js/app.js', 'js/sync-config.js', 'js/sync.js','icon.svg','img/icon-192.png', 'img/icon-512.png', 'img/icon-180.png', 'manifest.webmanifest'];
+const CACHE = 'hausmeister-20270101-1957';
+const FILES = ['./', 'index.html', 'css/app.css', 'js/seed.js', 'js/app.js', 'js/sync-config.js', 'js/sync.js','icon.svg','img/icon-192.png', 'img/icon-512.png', 'img/icon-180.png', 'manifest.webmanifest'];
 const WAIT = 2500;
 
 // Umgeleitete Antworten dürfen nicht für Seitenaufrufe aus dem Cache kommen – deshalb ohne Umleitungs-Vermerk ablegen.

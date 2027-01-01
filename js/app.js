@@ -30,7 +30,7 @@
     mehr: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
     kalender: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
     check: '<path d="M20 6 9 17l-5-5"/>', plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
-    chev: '<path d="m9 18 6-6-6-6"/>', edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    chev: '<path d="m9 18 6-6-6-6"/>', tipp: '<path d="M9 18h6"/><path d="M10 21.5h4"/><path d="M12 2.5a6.5 6.5 0 0 0-4 11.6c.7.6 1 1.3 1 2.1h6c0-.8.3-1.5 1-2.1a6.5 6.5 0 0 0-4-11.6Z"/>', dreh: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>', edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     schnitt: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
     datei: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
@@ -39,6 +39,7 @@
   const icon = n => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
 
   // ---------- Speicher ----------
+  const VERSION = '20270101-2111'; // setzt upload-vorbereiten.ps1
   const KEY = 'hausmeister.v1', KEY_IMG = 'hausmeister.plan', KEY_IMGT = 'hausmeister.planT';
   // Diese Listen werden im Haushalt abgeglichen (Eintrag für Eintrag). Der Name in den Einstellungen bleibt pro Gerät.
   const COLLS = ['tasks', 'log', 'zaehler', 'ablesungen', 'pflanzen', 'projekte', 'reparaturen', 'muell', 'abfallinfo', 'geraete', 'notfall', 'meta'];
@@ -365,7 +366,7 @@
     const datum = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
     const jHaus = jetzt.filter(x => x.t.bereich === 'haus'), jGarten = jetzt.filter(x => x.t.bereich === 'garten');
     const mt = muellTermine(3).filter(x => days(today(), parse(x.d)) <= 14), rep = repOffen();
-    const meters = S.zaehler.map(z => {
+    const meters = zaehlerSortiert().map(z => {
       const r = readings(z.id), l = r[r.length - 1];
       const alt = l ? days(parse(l.datum), today()) : null;
       return '<div class="row"><span class="grow"><b>' + esc(z.name) + '</b><br><span class="muted small">' +
@@ -521,37 +522,104 @@
     const jahre = Object.keys(J).sort().reverse();
     openSheet(z.name + ' – alle Ablesungen', jahre.map((y, i) => '<details class="kdet"' + (i ? '' : ' open') + '><summary>' + y + ' <span class="chip">' + J[y].length + '</span></summary><div class="rows">' + J[y].map(a => readRow(a, z, true)).join('') + '</div></details>').join(''));
   }
+  // Reihenfolge: Strom (Bezug, Einspeisung), Wasser (Haupt, Garten), Heizung, Rest
+  const Z_GRUPPEN = ['Strom', 'Wasser', 'Heizung', 'Weitere Zähler'];
+  function zRang(z) {
+    const n = z.name.toLowerCase();
+    if (/pellet|heiz|gas|öl|wärme/.test(n)) return [2, 0];
+    if (/strom|einspeis|bezug|photovolt|\bpv\b/.test(n)) return [0, /einspeis|280|2\.8\.0/.test(n) ? 1 : 0];
+    if (/wasser/.test(n)) return [1, /haupt/.test(n) ? 0 : /garten/.test(n) ? 1 : 2];
+    return [3, 0];
+  }
+  const zaehlerSortiert = () => S.zaehler.slice().sort((a, b) => { const x = zRang(a), y = zRang(b); return x[0] - y[0] || x[1] - y[1]; });
+  // Balken je Monat (die letzten 12), mit Wert darüber; angefangene Monate sind heller
+  function monatsBalken(vt, was, einheit, f) {
+    if (!vt.length) return '';
+    const M = {}; vt.forEach(x => { const d = new Date(x[0] * DAY), k = d.getUTCFullYear() * 12 + d.getUTCMonth(), m = M[k] || (M[k] = { v: 0, t: 0 }); m.v += x[1]; m.t++; });
+    const keys = Object.keys(M).map(Number), ende = Math.max.apply(null, keys), von = Math.max(ende - 11, Math.min.apply(null, keys)), L = [];
+    for (let k = von; k <= ende; k++) L.push(Object.assign({ k }, M[k] || { v: 0, t: 0 }));
+    const max = Math.max.apply(null, L.map(x => x.v).concat([0.0001])), voll = x => x.t >= new Date(Date.UTC(Math.floor(x.k / 12), x.k % 12 + 1, 0)).getUTCDate();
+    return '<h4 class="mb-h">' + was + ' pro Monat in ' + esc(einheit) + '</h4><div class="mb" role="img" aria-label="' + was + ' pro Monat: ' + esc(L.map(x => MONL[x.k % 12] + ' ' + f(x.v)).join(', ')) + '">' +
+      L.map(x => '<div><span>' + f(x.v) + '</span><i class="' + (voll(x) ? '' : 'teil') + '" style="height:' + Math.max(2, x.v / max * 84).toFixed(0) + 'px"></i><small>' + MON[x.k % 12].slice(0, 3) + '</small>' + (x.k === von || x.k % 12 === 0 ? '<small class="j">' + Math.floor(x.k / 12) + '</small>' : '<small class="j">&nbsp;</small>') + '</div>').join('') + '</div>' +
+      (L.some(x => !voll(x)) ? '<p class="muted small">Heller Balken: Monat noch nicht vollständig abgelesen.</p>' : '');
+  }
+  // Die letzten 8 abgelesenen Wochen gegen dieselben Wochen im Vorjahr; null, wenn die Daten nicht reichen
+  function vorjahr(vt) {
+    if (!vt.length) return null;
+    const ende = vt[vt.length - 1][0], W = 56, heute = Date.UTC(today().getFullYear(), today().getMonth(), today().getDate()) / DAY;
+    if (heute - ende > 60) return null;
+    const sum = (a, b) => { const l = vt.filter(x => x[0] > a && x[0] <= b); return l.length === W ? l.reduce((n, x) => n + x[1], 0) : null; };
+    const neu = sum(ende - W, ende), alt = sum(ende - 365 - W, ende - 365);
+    return neu == null || !alt || alt / W < 0.05 ? null : { neu, alt, p: Math.round((neu / alt - 1) * 100) };
+  }
+  function vorjahrText(z, vt, f) {
+    const v = vorjahr(vt), ein = /einspeis|280/i.test(z.name), g = zRang(z)[0]; if (!v) return '';
+    const e = esc(z.einheit), zahl = ' (' + f(v.neu) + ' statt ' + f(v.alt) + ' ' + e + ')', wer = ein ? 'eingespeist' : 'verbraucht';
+    if (Math.abs(v.p) < 10) return '<p class="vj">Letzte 8 Wochen: etwa wie im Vorjahr' + zahl + '.</p>';
+    const mehr = v.p > 0, rat = ein ? (mehr ? '' : ' Kann am Wetter liegen oder daran, dass mehr selbst genutzt wurde. Sonst prüfen, ob die Anlage ohne Störung läuft.') : !mehr ? '' :
+      g === 2 ? ' Ein kälterer Winter erklärt oft einen Teil. Sonst Heizzeiten und Vorlauftemperatur prüfen.' :
+      g === 1 ? ' Bei trockenem Wetter normal, wenn mehr gegossen wurde. Sonst Spülkästen und Hähne auf Undichtigkeit prüfen.' :
+      ' Ist ein Gerät dazugekommen oder lief etwas länger, zum Beispiel Sauna, Infrarot oder Heizlüfter?';
+    return '<p class="vj' + (mehr === ein ? ' gut' : ' acht') + '">Letzte 8 Wochen: <b>' + Math.abs(v.p) + ' % ' + (mehr ? 'mehr' : 'weniger') + '</b> ' + wer + ' als im Vorjahr' + zahl + '.' + rat + '</p>';
+  }
+  const TIPPS = [
+    ['Dauerläufer finden: Wenn alle schlafen, abends und morgens den Zähler ablesen. Was dazwischen verbraucht wird, läuft ständig, zum Beispiel Pumpen, alte Kühlgeräte oder Standby.',
+      'Kühlschrank auf 7 °C und Gefriergerät auf −18 °C stellen, dickes Eis abtauen.',
+      'Waschen mit 30–40 °C und voller Trommel, Wäsche möglichst an der Luft trocknen.',
+      'Sauna und Infrarot nur so lange vorheizen wie nötig. Heizlüfter brauchen besonders viel Strom.',
+      'Steckdosenleisten mit Schalter für Fernseher, Computer und Ladegeräte.'],
+    ['Lecktest: Abends ablesen, nachts kein Wasser benutzen, morgens wieder ablesen. Steht mehr auf dem Zähler, ist etwas undicht.',
+      'Spülkasten prüfen: Ein Streifen Papier hinten im Becken muss trocken bleiben.',
+      'Garten morgens früh gießen, lieber selten und kräftig als täglich ein wenig. Regenwasser nutzen.',
+      'Sparduschkopf und Perlatoren einsetzen und regelmäßig entkalken.'],
+    ['1 °C weniger Raumtemperatur spart grob 6 % Heizenergie. Richtwerte: Wohnräume etwa 20 °C, Schlafzimmer etwa 17 °C, nie unter 16 °C wegen Schimmel.',
+      'Heizkurve in kleinen Schritten senken, solange alle Räume noch warm werden.',
+      'Heizkörper entlüften, wenn sie gluckern, und nicht mit Möbeln oder Vorhängen verdecken.',
+      'Mehrmals am Tag 5–10 Minuten mit weit offenem Fenster lüften, nicht dauerhaft kippen.',
+      'Heizzeiten und Zirkulationspumpe per Zeitschaltung an den Alltag anpassen. Warmwasser im Speicher wegen Legionellen nicht unter 60 °C.',
+      'Kessel regelmäßig reinigen und warten lassen. Nach einem hydraulischen Abgleich fragen, falls Räume ungleich warm werden.']
+  ];
+  const TIPPS_SONNE = ['Eigenen Strom selbst nutzen: Waschmaschine, Spülmaschine und Trockner nacheinander mittags laufen lassen, wenn die Sonne scheint. Das ist meist mehr wert als die Einspeisung.',
+    'Warmwasser, Akkus von Gartengeräten, E-Bike oder Auto möglichst bei Sonne laden.',
+    'Einspeisung im Sommer mit dem Vorjahr vergleichen: Ein deutlicher Rückgang ohne schlechtes Wetter kann auf eine Störung, Schatten oder Schmutz hinweisen.'];
+  // Spartipps in der Zählerkarte, aufklappbar über den Knopf neben „Bearbeiten“
+  function tippsFuer(z) {
+    const g = zRang(z); if (!TIPPS[g[0]]) return [];
+    if (!g[0] && g[1]) return TIPPS_SONNE;
+    return !g[0] && S.zaehler.some(x => zRang(x)[0] === 0 && zRang(x)[1]) ? [TIPPS_SONNE[0]].concat(TIPPS[0]) : TIPPS[g[0]];
+  }
   function zaehlerBody() {
-    const cards = S.zaehler.map(z => {
-      const r = readings(z.id), l = r[r.length - 1], p = r[r.length - 2];
+    const karte = z => {
+      const r = readings(z.id), l = r[r.length - 1], p = r[r.length - 2], e = esc(z.einheit), vt = verbrauch(r), was = /einspeis/i.test(z.name) ? 'Einspeisung' : 'Verbrauch';
+      const f = v => num(v, v < 10 ? 1 : 0);
       let delta = '';
       if (l && p) {
-        const d = l.stand - p.stand, t = Math.max(1, days(parse(p.datum), parse(l.datum)));
-        delta = '<p class="muted small">' + (d >= 0 ? '+' : '') + num(d, 3) + ' ' + esc(z.einheit) + ' seit ' + fmtDate(p.datum) +
-          ' · ⌀ ' + num(d / t, 2) + ' ' + esc(z.einheit) + '/Tag · hochgerechnet ' + num(d / t * 365, 0) + ' ' + esc(z.einheit) + '/Jahr</p>';
+        const d = l.stand - p.stand, n = days(parse(p.datum), parse(l.datum));
+        if (d >= 0 && n > 0) delta = '<p class="muted small">Seit ' + fmtDate(p.datum) + ': <b>' + num(d, 2) + ' ' + e + '</b>, im Schnitt ' + num(d / n, d / n < 1 ? 2 : 1) + ' ' + e + ' pro Tag</p>';
       }
-      // Verbrauch pro Tag zwischen den Ablesungen
-      const seg = [];
-      for (let i = 1; i < r.length; i++) {
-        const t = Math.max(1, days(parse(r[i - 1].datum), parse(r[i].datum)));
-        seg.push({ v: Math.max(0, (r[i].stand - r[i - 1].stand) / t), bis: r[i].datum, von: r[i - 1].datum, d: r[i].stand - r[i - 1].stand });
+      if (vt.length >= 365) {
+        const sum = l => l.reduce((n, x) => n + x[1], 0), jahr = sum(vt.slice(-365)), davor = vt.length >= 730 ? sum(vt.slice(-730, -365)) : null;
+        delta += '<p class="muted small">Letzte 12 Monate: <b>' + f(jahr) + ' ' + e + '</b>' + (davor != null ? ' (im Jahr davor ' + f(davor) + ')' : '') + '</p>';
       }
-      const s12 = seg.slice(-12), max = Math.max.apply(null, s12.map(s => s.v).concat([0.0001]));
-      const chart = s12.length >= 2 ? '<div class="bars" role="img" aria-label="Verbrauch pro Tag je Ableseintervall">' +
-        s12.map(s => '<div style="height:' + Math.max(3, s.v / max * 100) + '%" title="' + fmtShort(s.von) + '–' + fmtShort(s.bis) + ': ' + num(s.d, 3) + ' ' + esc(z.einheit) + ' (' + num(s.v, 2) + '/Tag)"></div>').join('') +
-        '</div><div class="bars-x"><span>' + fmtShort(s12[0].bis) + '</span><span>Verbrauch pro Tag</span><span>' + fmtShort(s12[s12.length - 1].bis) + '</span></div>' : '';
+      return { r, l, delta: delta + vorjahrText(z, vt, f), chart: monatsBalken(vt, was, z.einheit, f) };
+    };
+    const html = z => {
+      const { r, l, delta, chart } = karte(z), tl = tippsFuer(z), offen = (ui.tippAuf || []).includes(z.id);
       const fl = r.filter(a => a.foto).slice(-4).reverse();
       const fotos = fl.length ? '<h4 class="fotos-h">Fotos</h4><div class="fotos">' + fl.map(a => '<button data-a="fotoShow" data-id="' + a.id + '"><img data-foto="' + a.id + '" alt="Zählerfoto vom ' + fmtDate(a.datum) + '"><span>' + fmtShort(a.datum) + ' · ' + num(a.stand, 3) + '</span></button>').join('') + '</div>' : '';
       const hist = r.slice(-6).reverse().map(a => readRow(a, z)).join('');
       return '<div class="card"><div class="meter-top"><div><h3>' + esc(z.name) + '</h3><span class="muted small">' + (z.nummer ? 'Nr. ' + esc(z.nummer) : 'Zählernummer nicht hinterlegt') + '</span></div>' +
-        '<button class="x" data-a="meterEdit" data-id="' + z.id + '" aria-label="Zähler bearbeiten">' + icon('edit') + '</button></div>' +
+        '<span class="meter-kn">' + (tl.length ? '<button class="btn sm tipp-kn" data-a="tippAuf" data-id="' + esc(z.id) + '" aria-label="Spartipps" aria-expanded="' + offen + '">' + icon('tipp') + 'Tipps</button>' : '') +
+        '<button class="x" data-a="meterEdit" data-id="' + z.id + '" aria-label="Zähler bearbeiten">' + icon('edit') + '</button></span></div>' +
+        (tl.length ? '<ul class="tipps"' + (offen ? '' : ' hidden') + '>' + tl.map(x => '<li>' + x + '</li>').join('') + '</ul>' : '') +
         '<div class="meter-val">' + (l ? num(l.stand, 3) : '–') + ' <small>' + esc(z.einheit) + '</small></div>' +
         '<p class="muted small">' + (l ? 'Stand vom ' + wann(l) : 'Noch keine Ablesung') + '</p>' + delta + chart +
         '<p style="margin-top:14px"><button class="btn primary block" data-a="readAdd" data-id="' + z.id + '">' + icon('plus') + 'Zählerstand eintragen</button></p>' +
         (r.length >= 2 ? '<p style="margin-top:8px"><button class="btn block" data-a="jahre" data-id="' + esc(z.id) + '">Jahresvergleich</button></p>' : '') +
         fotos + (hist ? '<div class="rows">' + hist + '</div>' : '') + (r.length > 6 ? '<p style="margin-top:10px"><button class="btn sm" data-a="alleAbl" data-id="' + esc(z.id) + '">Alle ' + r.length + ' Ablesungen</button></p>' : '') + '</div>';
-    }).join('');
-    return (cards ? '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">' + cards + '</div>' : '<div class="empty">Noch keine Zähler angelegt.</div>') +
+    };
+    const sortiert = zaehlerSortiert(), cards = Z_GRUPPEN.map((g, i) => { const l = sortiert.filter(z => zRang(z)[0] === i); return l.length ? '<h2 class="sec">' + g + '</h2><div class="grid zgrid">' + l.map(html).join('') + '</div>' : ''; }).join('');
+    return (cards || '<div class="empty">Noch keine Zähler angelegt.</div>') +
       '<h2 class="sec">Bisherige Zählerstände einlesen</h2><div class="card"><p class="muted">Alte Ablesungen aus Excel oder einer Liste übernehmen: als CSV-Datei mit dem Datum in der ersten Spalte und je einer Spalte pro Zähler, auf Wunsch auch „Uhrzeit“, „Wetter“, „Temperatur“ und „Allgemein“. Zähler, die es noch nicht gibt, werden angelegt.</p>' +
       '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="csvVorlage">Vorlage herunterladen</button><button class="btn" data-a="csvImport">CSV einlesen</button></p>' +
       '<input type="file" id="csvFile" accept=".csv,.txt,text/csv,text/plain" hidden></div>';
@@ -695,7 +763,7 @@
     return (hasV ? '<div class="pills">' + f.map(x => '<button class="' + (ui.pflFilter === x[0] ? 'on' : '') + '" data-a="pflFilter" data-id="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' : '') +
       (list.length ? Object.keys(groups).map(g => '<h2 class="sec">' + esc(g) + ' <span>' + groups[g].length + '</span></h2><div class="grid">' + groups[g].map(p =>
         '<button class="card plant" data-a="plant" data-id="' + p.id + '"><span class="pkopf"><span><b>' + esc(plantName(p)) + '</b>' + ((p.anzahl || 1) > 1 ? ' <span class="chip">' + p.anzahl + ' ×</span>' : '') +
-        '<em>' + esc(p.botanisch || '') + '</em><span class="small muted">' + esc(p.kat || '') + '</span></span>' + (p.fotos && p.fotos.length ? '<img data-foto="' + esc(p.fotos[0].id) + '_t" alt="">' : '') + '</span>' +
+        '<em>' + esc(p.botanisch || '') + '</em><span class="small muted">' + esc(p.kat || '') + '</span></span>' + (p.fotos && p.fotos.length ? '<img data-foto="' + esc(p.fotos[0].id) + '_t" alt="">' : bspKlein(p)) + '</span>' +
         '<span class="months" aria-label="Blütezeit">' + MON.map((n, i) => '<span class="' + ((p.bluete || []).includes(i + 1) ? 'on' : '') + (i + 1 === cur ? ' cur' : '') + '">' + n[0] + '</span>').join('') + '</span></button>').join('') + '</div>').join('')
         : '<div class="empty">' + (S.pflanzen.length ? 'Keine Pflanzen in dieser Ansicht.' : 'Noch keine Pflanzen. Lege sie oben mit „Pflanze“ an oder lies unten eine Pflanzenliste ein.') + '</div>') +
       '<h2 class="sec">Pflanzenliste als Datei</h2><div class="card"><p class="muted">Mit einer Pflanzendatei bekommt jeder Haushalt seine eigene Bepflanzung – samt Pflegeplan und Position im Plan.</p>' +
@@ -746,13 +814,18 @@
     const pins = planPositions().map(o => '<button class="pin k-' + pinKind(o.p) + '" style="left:' + o.x.toFixed(2) + '%;top:' + o.y.toFixed(2) + '%" data-pid="' + o.p.id + '" ' +
       'data-s="' + esc((plantName(o.p) + ' ' + (o.p.botanisch || '') + ' ' + (o.p.standort || '') + ' ' + (o.p.kat || '')).toLowerCase()) + '" ' +
       (ui.planEdit ? '' : 'data-a="plant" data-id="' + o.p.id + '" ') + 'aria-label="' + esc(plantName(o.p)) + '"><span>' + esc(plantName(o.p)) + '</span></button>').join('');
+    const z = ui.planZoom || 1, wahl = ui.planEdit && ui.planSel;
     return '<form class="f" style="margin-bottom:12px" onsubmit="return false"><input type="search" id="planSearch" placeholder="Pflanze suchen, z. B. Lavendel oder Flieder" value="' + esc(ui.planQ || '') + '" aria-label="Pflanze auf dem Plan suchen"></form>' +
       '<div class="pills"><button class="' + (ui.planShow ? 'on' : '') + '" data-a="planShow">Alle Punkte zeigen</button>' +
       '<button class="' + (ui.planEdit ? 'on' : '') + '" data-a="planEdit">' + (ui.planEdit ? 'Fertig mit Verschieben' : 'Positionen anpassen') + '</button>' +
       '<button data-a="planImg">Eigenes Luftbild</button>' + (planImg ?'<button data-a="planImgReset">Standardbild</button>' : '') + '</div>' +
-      '<div class="plan' + (ui.planShow || ui.planEdit ? ' show' : '') + (ui.planEdit ? ' edit' : '') + '" id="plan"><img src="' + esc(img) + '" alt="Luftbild des Grundstücks" draggable="false" onerror="this.parentNode.classList.add(\'leer\');this.remove()">' + pins + '</div>' +
+      (ui.planEdit ? '<div class="card planbar"><p class="small" id="planTipp">' + (wahl ? 'Jetzt auf die richtige Stelle im Bild tippen.' : 'Punkt antippen oder Pflanze aus der Liste wählen.') + '</p><div><select id="planSel" aria-label="Pflanze wählen"><option value="">Pflanze wählen …</option>' +
+        S.pflanzen.filter(p => p.status === 'gepflanzt').sort((a, b) => plantName(a).localeCompare(plantName(b), 'de')).map(p => '<option value="' + esc(p.id) + '"' + (p.id === wahl ? ' selected' : '') + '>' + esc(plantName(p) + (p.standort ? ' – ' + p.standort : '')) + '</option>').join('') +
+        '</select><button class="btn sm" id="planUndo" data-a="planUndo"' + (ui.planUndo ? '' : ' disabled') + '>Zurück</button></div></div>' : '') +
+      '<div class="planrahmen"><div class="zoom"><button data-a="planZ" data-id="1" aria-label="Vergrößern">+</button><span id="planStufe">' + z + '×</span><button data-a="planZ" data-id="-1" aria-label="Verkleinern">−</button></div><div class="planbox' + (z > 1 ? ' gross' : '') + '" id="planbox">' +
+      '<div class="plan' + (ui.planShow || ui.planEdit ? ' show' : '') + (ui.planEdit ? ' edit' : '') + (wahl ? ' setzen' : '') + '" style="width:' + z * 100 + '%" id="plan"><img src="' + esc(img) + '" alt="Luftbild des Grundstücks" draggable="false" onerror="this.parentNode.classList.add(\'leer\');this.remove()">' + pins + '</div></div></div>' +
       '<input type="file" id="planFile" hidden>' + // ohne Filter: so bietet das Handy neben der Fotomediathek auch „Dateien“ an
-      '<p class="muted small" id="planHint" style="margin:10px 4px">' + (ui.planEdit ? 'Ziehe jeden Punkt an die richtige Stelle – die Position wird sofort gespeichert.'
+      '<p class="muted small" id="planHint" style="margin:10px 4px">' + (ui.planEdit ? 'Erst die Pflanze wählen, dann auf ihre Stelle tippen – die Position wird sofort gespeichert. Mit + wird das Bild größer, verschieben kannst du es mit dem Finger.'
         : 'Die Pflanzen liegen unsichtbar über dem Bild: Tippe auf eine Stelle oder suche nach einem Namen. Die Startpositionen sind geschätzt – mit „Positionen anpassen“ schiebst du sie zurecht.') + '</p>' +
       '<div class="legend"><span><i class="k-gehoelz"></i>Ziergehölz</span><span><i class="k-obst"></i>Obst & Beeren</span><span><i class="k-staude"></i>Stauden & Gräser</span></div>';
   }
@@ -815,6 +888,7 @@
       '<div class="card"><form class="f" data-f="settings"><label>Dein Name (für die Begrüßung und das Protokoll)<input name="name" value="' + esc(S.settings.name) + '" autocomplete="given-name"></label>' +
       '<div class="acts"><button class="btn primary">Speichern</button></div></form></div>' +
       syncCard() + wxSettings() +
+      '<h2 class="sec">App-Version</h2><div class="card"><p class="muted">Version ' + esc(VERSION) + '. Neue Versionen meldet die App von selbst. Deine Einträge und Fotos bleiben bei einem Update erhalten.</p><p style="margin-top:12px"><button class="btn" data-a="updPruefen">Nach Update suchen</button></p></div>' +
       '<h2 class="sec">Datensicherung</h2><div class="card"><p class="muted">Auf diesem Gerät liegen ' + kb + ' kB Daten und ' + S.log.length + ' Protokolleinträge. Mit einer Sicherungsdatei kannst du sie zusätzlich aufbewahren. Zählerfotos sind nicht in der Datei enthalten.</p>' +
       '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="export">Sicherung herunterladen</button><button class="btn" data-a="import">Sicherung einspielen</button></p>' +
       '<input type="file" id="importFile" accept="application/json,.json" hidden></div>' +
@@ -1109,7 +1183,16 @@
     setTimeout(() => joinCode(m[1]), 50);
   }
   // Fotos nachladen, sobald die Ansicht steht.
+  // Beispielfotos liegen in Paketen: eines mit allen kleinen Bildern für die Liste, die großen zu je acht
+  const bspPakete = {};
+  function bspLaden(paket) {
+    return bspPakete[paket] || (bspPakete[paket] = fetch('img/pflanzen-' + paket + '.json?v=' + window.PFLANZENBILDER_V).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .catch(err => { delete bspPakete[paket]; throw err; }));
+  }
   function hydrateFotos() {
+    document.querySelectorAll('img[data-bsp]:not([src])').forEach(el => {
+      bspLaden(el.dataset.paket || 'klein').then(d => { if (d[el.dataset.bsp]) el.src = 'data:image/jpeg;base64,' + d[el.dataset.bsp]; else el.style.display = 'none'; }).catch(() => { el.style.display = 'none'; });
+    });
     document.querySelectorAll('img[data-foto]:not([src])').forEach(el => {
       blobs.get(el.dataset.foto).then(v => { if (v) el.src = v; else el.closest('button, p').classList.add('fehlt'); }).catch(() => {});
     });
@@ -1142,6 +1225,7 @@
     $('#view').innerHTML = html;
     window.scrollTo(0, keepScroll ? y : 0);
     planFilter();
+    const pb = $('#planbox'); if (pb && ui.planPos) { pb.scrollLeft = ui.planPos[0]; pb.scrollTop = ui.planPos[1]; }
     hydrateFotos();
     const on = document.querySelector('.tabs .on'); // aktiven Reiter sichtbar halten, falls die Leiste scrollt
     if (on && on.parentNode.scrollWidth > on.parentNode.clientWidth) on.parentNode.scrollLeft = on.offsetLeft - 40;
@@ -1237,11 +1321,66 @@
       '<p style="margin-top:16px;display:flex;gap:10px"><button class="btn" style="flex:1" data-a="careNew">' + icon('plus') + 'Pflegehinweis</button><button class="btn" style="flex:1" data-a="plantEdit">' + icon('edit') + 'Bearbeiten</button></p>');
     hydrateFotos();
   }
+  // ----- Zählerstand aus dem Foto vorschlagen (js/ziffern.js, rechnet nur auf diesem Gerät) -----
+  async function zlStart(file) {
+    const alt = $('#zl'); if (alt) alt.remove();
+    const feld = sheet.querySelector('[data-f=reading] [name=foto]'), z = S.zaehler.find(x => x.id === ui.ctx.meterId); ui.lesen = null;
+    if (!feld || !file || !z || !window.zahlLesen) return;
+    const img = new Image(), url = URL.createObjectURL(file);
+    try { img.src = url; await img.decode(); } catch (err) { URL.revokeObjectURL(url); return; } // z. B. HEIC: Foto wird trotzdem gespeichert oder beim Speichern gemeldet
+    const s = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+    const art = z.lesen && z.lesen.a || (/garten/i.test(z.name) ? 'rolle' : /pellet|heiz|brennstoff/i.test(z.name) ? 'schirm' : 'digital'), L = ui.lesen = { zid: z.id, bild: c, art, rahmen: null, erg: null, lauf: 0 };
+    feld.closest('label').insertAdjacentHTML('afterend', '<div id="zl"><p><b>Ziehe einen Rahmen um die Ziffern</b><br><span class="muted small">Möglichst knapp und ohne Einheit. Danach liest die App die Zahl.</span></p>' +
+      '<div class="pills"><button type="button" data-a="zlArt" data-id="digital"' + (art === 'digital' ? ' class="on"' : '') + '>Digitalanzeige</button><button type="button" data-a="zlArt" data-id="rolle"' + (art === 'rolle' ? ' class="on"' : '') + '>Rollenzählwerk</button><button type="button" data-a="zlArt" data-id="schirm"' + (art === 'schirm' ? ' class="on"' : '') + '>Bildschirm</button><button type="button" data-a="zlDreh">' + icon('dreh') + 'Drehen</button></div>' +
+      '<div class="zl-bild"><canvas aria-label="Zählerfoto, Rahmen um die Ziffern ziehen"></canvas><i hidden></i></div><div id="zlErg" aria-live="polite"></div></div>');
+    const box = $('#zl .zl-bild'), cv = box.querySelector('canvas'), ra = box.querySelector('i');
+    cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0);
+    let an = null; const ort = e => { const r = cv.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+    const zeig = (a, b) => { const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]), w = Math.abs(a[0] - b[0]), h = Math.abs(a[1] - b[1]); ra.hidden = false; ra.style.cssText = 'left:' + x * 100 + '%;top:' + y * 100 + '%;width:' + w * 100 + '%;height:' + h * 100 + '%'; return [x, y, w, h]; };
+    box.addEventListener('pointerdown', e => { an = ort(e); try { box.setPointerCapture(e.pointerId); } catch (err) { /* nicht schlimm */ } e.preventDefault(); });
+    box.addEventListener('pointermove', e => { if (an) zeig(an, ort(e)); });
+    box.addEventListener('pointerup', e => {
+      if (!an) return; const r = zeig(an, ort(e)); an = null;
+      if (r[2] * L.bild.width < 20 || r[3] * L.bild.height < 12) { ra.hidden = true; return; }
+      L.rahmen = r; zlLesen();
+    });
+    box.addEventListener('pointercancel', () => { an = null; });
+    $('#zl').scrollIntoView({ block: 'start' });
+  }
+  async function zlLesen() {
+    const L = ui.lesen, aus = $('#zlErg'), z = L && S.zaehler.find(x => x.id === L.zid); if (!L || !aus || !z) return;
+    const lauf = ++L.lauf, [x, y, w, h] = L.rahmen, b = L.bild, H = Math.min(140, Math.round(h * b.height)), W = Math.round(H * (w * b.width) / (h * b.height)), c = document.createElement('canvas');
+    c.width = Math.max(20, Math.min(1400, W)); c.height = H; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(b, x * b.width, y * b.height, w * b.width, h * b.height, 0, 0, c.width, H);
+    L.erg = null; aus.innerHTML = '<p class="muted">Zahl wird gelesen …</p>';
+    const r = readings(z.id), l = r[r.length - 1], vt = verbrauch(r).slice(-365), tage = l ? Math.max(1, days(parse(l.datum), today())) : 0;
+    const mittel = v => v.length ? v.reduce((n, x) => n + x[1], 0) / v.length : 0, schnitt = Math.max(mittel(vt) * 4, mittel(vt.slice(-28)) * 2.5);
+    const hoechstens = l ? l.stand + Math.max(schnitt * tage, l.stand * (vt.length > 60 ? 0.01 : 0.3), 3) : 0, m = z.lesen && z.lesen.a === L.art ? z.lesen : {};
+    let e = null; try { e = await window.zahlLesen(c, l ? l.stand : 0, L.art, m.n, m.k, hoechstens); } catch (err) { console.warn('Zahl lesen', err); }
+    if (ui.lesen !== L || lauf !== L.lauf || !aus.isConnected) return;
+    if (!e) { aus.innerHTML = '<p class="vj acht">Keine Zahl erkannt. Ziehe den Rahmen enger um die Ziffern oder tippe den Stand ein.</p>'; return; }
+    const feld = sheet.querySelector('[name=stand]'), unsicher = e.stellen.map(s => s.abstand < 0.07 || s.wert < 0.5), komma = e.text.length - e.k;
+    if (unsicher.filter(Boolean).length > unsicher.length * 0.6) { aus.innerHTML = '<p class="vj acht">Die Ziffern sind auf dem Foto nicht sicher zu lesen. Gehe näher heran, halte das Handy gerade und vermeide Spiegelungen, oder tippe den Stand ein. Das Foto wird trotzdem gespeichert.</p>'; return; }
+    L.erg = e;
+    feld.value = String(e.wert).replace('.', ',');
+    aus.innerHTML = '<div class="zl-erg"><img alt="Gewählter Ausschnitt"><div class="zl-zahl">' + [...e.text].map((d, i) => (i === komma ? '<span>,</span>' : '') + '<span class="' + (unsicher[i] ? 'u' : '') + '">' + d + '</span>').join('') + '</div><p class="small">' +
+      (unsicher.some(Boolean) ? 'Orange Ziffern sind unsicher. ' : '') + '<b>Bitte mit dem Foto vergleichen</b> und unten verbessern, falls etwas nicht stimmt.' + (l && !e.passt ? ' Die Zahl passt nicht gut zum letzten Stand (' + num(l.stand, 3) + ').' : '') + '</p></div>';
+    aus.querySelector('img').src = c.toDataURL('image/jpeg', 0.8);
+    aus.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
   // ----- Fotos einer Pflanze: das erste ist das Titelbild; zu jedem gibt es eine kleine Fassung (<id>_t) für die Liste. -----
   const FOTO_MAX = 12;
+  // Beispielfoto (js/pflanzenbilder.js), solange es kein eigenes gibt
+  const bspBild = p => window.pflanzenBild ? window.pflanzenBild(p) : null;
+  function bspKlein(p) { const b = bspBild(p); return b ? '<img data-bsp="' + b.k + '" alt="">' : ''; }
+  function bspGross(p) {
+    const b = bspBild(p); if (!b) return '';
+    return '<p class="foto-gross bsp"><img data-bsp="' + b.k + '" data-paket="' + b.paket + '" alt="Beispielfoto: ' + esc(p.name) + '"></p><p class="muted small bsp-q">Beispielfoto, deine Sorte kann anders aussehen. Foto: <a href="' + esc(b.seite) + '" target="_blank" rel="noopener">' + esc(b.autor || 'unbekannt') + '</a>, ' +
+      (b.lizUrl ? '<a href="' + esc(b.lizUrl) + '" target="_blank" rel="noopener">' + esc(b.liz) + '</a>' : esc(b.liz)) + ', Wikimedia Commons, verkleinert. Sobald du ein eigenes Foto hinzufügst, ersetzt es dieses.</p>';
+  }
   function pflFotos(p) {
     const l = p.fotos || [];
-    return (l.length ? '<button class="nf-foto pfl-titel" data-a="pfFoto" data-id="' + esc(l[0].id) + '"><img data-foto="' + esc(l[0].id) + '" alt="Foto: ' + esc(plantName(p)) + '"></button>' : '') +
+    return (l.length ? '<button class="nf-foto pfl-titel" data-a="pfFoto" data-id="' + esc(l[0].id) + '"><img data-foto="' + esc(l[0].id) + '" alt="Foto: ' + esc(plantName(p)) + '"></button>' : bspGross(p)) +
       (l.length > 1 ? '<div class="fotos" style="margin-top:8px">' + l.slice(1).map(f => '<button data-a="pfFoto" data-id="' + esc(f.id) + '"><img data-foto="' + esc(f.id) + '_t" alt="Foto vom ' + (f.d ? fmtDate(f.d) : 'unbekannten Datum') + '"><span>' + (f.d ? fmtDate(f.d) : '') + '</span></button>').join('') + '</div>' : '') +
       (l.length < FOTO_MAX ? '<p style="margin-top:10px"><button class="btn sm" data-a="pfNeu">' + icon('foto') + (l.length ? 'Weiteres Foto' : 'Foto hinzufügen') + '</button></p><input type="file" id="pfFile" accept="image/*" multiple hidden>' : '');
   }
@@ -1334,7 +1473,9 @@
     mon: el => { ui.monat = ((ui.monat - 1 + Number(el.dataset.id) + 12) % 12) + 1; render(true); },
     pflFilter: el => { ui.pflFilter = el.dataset.id; render(true); },
     planShow: () => { ui.planShow = !ui.planShow; render(true); },
-    planEdit: () => { ui.planEdit = !ui.planEdit; render(true); },
+    planEdit: () => { ui.planEdit = !ui.planEdit; ui.planSel = null; ui.planUndo = null; render(true); if (ui.planEdit && window.innerWidth < 700 && (ui.planZoom || 1) < 2) planZoom(2); const pb = $('.planbar'); if (pb) window.scrollTo({ top: pb.getBoundingClientRect().top + window.scrollY - 10 }); },
+    planZ: el => planZoom((ui.planZoom || 1) + Number(el.dataset.id)),
+    planUndo: () => { const u = ui.planUndo; if (!u) return; const p = S.pflanzen.find(x => x.id === u.id); ui.planUndo = null; if (p) { if (u.pos) p.pos = u.pos; else delete p.pos; save(); } render(true); toast('Letzte Änderung zurückgenommen'); },
     planImg: () => $('#planFile').click(),
     planImgReset: () => { userPlanImg(null); render(true); },
     plant: el => plantSheet(el.dataset.id),
@@ -1363,14 +1504,22 @@
       const z = S.zaehler.find(x => x.id === el.dataset.id), r = readings(z.id), l = r[r.length - 1];
       ui.ctx = { meterId: z.id };
       formSheet(z.name + ' ablesen', 'reading', [
+        { name: 'foto', label: 'Foto vom Zähler (optional) – die App schlägt den Stand vor', type: 'foto' },
         { name: 'stand', label: 'Zählerstand in ' + z.einheit + (l ? ' (zuletzt ' + num(l.stand, 3) + ')' : ''), type: 'dec', required: true },
         [{ name: 'datum', label: 'Datum', type: 'date', value: iso(today()), required: true }, { name: 'zeit', label: 'Uhrzeit', type: 'time', value: new Date().toTimeString().slice(0, 5) }],
         [{ name: 'wetter', label: 'Wetter (optional)', ph: 'z. B. sonnig', list: WETTER }, { name: 'temp', label: 'Temperatur (optional)', ph: 'z. B. mild oder 12 °C', list: TEMP }],
-        { name: 'notiz', label: 'Allgemein (optional)', ph: 'z. B. nach Sauna, Heizung aus', list: NOTIZEN },
-        { name: 'foto', label: 'Foto vom Zähler (optional)', type: 'foto' }
+        { name: 'notiz', label: 'Allgemein (optional)', ph: 'z. B. nach Sauna, Heizung aus', list: NOTIZEN }
       ], { ok: 'Eintragen' });
       const inp = sheet.querySelector('[name=stand]'); if (inp) inp.focus();
     },
+    zlDreh: () => {
+      const L = ui.lesen, cv = $('#zl canvas'); if (!L || !cv) return;
+      const a = L.bild, c = document.createElement('canvas'); c.width = a.height; c.height = a.width;
+      const g = c.getContext('2d'); g.translate(0, c.height); g.rotate(-Math.PI / 2); g.drawImage(a, 0, 0);
+      L.bild = c; L.rahmen = null; L.erg = null; L.lauf++; cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0);
+      $('#zl .zl-bild i').hidden = true; $('#zlErg').innerHTML = '';
+    },
+    zlArt: el => { if (!ui.lesen) return; ui.lesen.art = el.dataset.id; document.querySelectorAll('[data-a=zlArt]').forEach(b => b.classList.toggle('on', b === el)); if (ui.lesen.rahmen) zlLesen(); },
     readDel: el => {
       if (!confirm('Ablesung löschen?')) return;
       const a = S.ablesungen.find(x => x.id === el.dataset.id);
@@ -1457,6 +1606,11 @@
       else toast('Bitte den Code abtippen', true);
     },
     meterNew: () => { ui.ctx = { meterId: null }; meterForm(null); },
+    tippAuf: el => {
+      const id = el.dataset.id, l = ui.tippAuf || [], auf = !l.includes(id);
+      ui.tippAuf = auf ? l.concat(id) : l.filter(x => x !== id);
+      el.setAttribute('aria-expanded', auf); el.closest('.card').querySelector('.tipps').hidden = !auf;
+    },
     meterEdit: el => { ui.ctx = { meterId: el.dataset.id }; meterForm(S.zaehler.find(z => z.id === el.dataset.id)); },
     meterDel: () => { if (!confirm('Zähler samt allen Ablesungen löschen?')) return; S.ablesungen.forEach(a => { if (a.zaehlerId === ui.ctx.meterId && a.foto) dropFoto(a.id); }); S.zaehler = S.zaehler.filter(z => z.id !== ui.ctx.meterId); S.ablesungen = S.ablesungen.filter(a => a.zaehlerId !== ui.ctx.meterId); done('Zähler gelöscht'); },
     projNew: () => { ui.ctx = { projId: null }; projForm(null); },
@@ -1467,6 +1621,9 @@
     matDel: () => { const p = curProj(); p.material = p.material.filter(m => m.id !== ui.ctx.matId); done('Position gelöscht'); },
     linkNew: () => formSheet('Link hinzufügen', 'link', [{ name: 'url', label: 'Adresse (URL)', type: 'url', required: true, ph: 'https://…' }, { name: 'titel', label: 'Titel (optional)' }], { ok: 'Hinzufügen' }),
     linkDel: el => { const p = curProj(); p.links = p.links.filter(l => l.id !== el.dataset.id); save(); render(true); },
+    updPruefen: () => updPruefen(true),
+    updLaden: () => location.reload(),
+    updSpaeter: () => { const b = $('#updbar'); if (b) b.remove(); },
     export: () => {
       const a = document.createElement('a');
       const out = planImg ? Object.assign({}, S, { plan: { img: planImg } }) : S;
@@ -1588,6 +1745,9 @@
       const a = { id: uid(), zaehlerId: ui.ctx.meterId, datum, stand, notiz: fd.get('notiz').trim() };
       if (/^\d\d:\d\d/.test(fd.get('zeit') || '')) a.zeit = fd.get('zeit').slice(0, 5);
       ['wetter', 'temp'].forEach(k => { const v = fd.get(k).trim().slice(0, 60); if (v) a[k] = v; });
+      // Vom Menschen bestätigt: Anzeigeart, Stellenzahl und Komma für die nächste Erkennung merken
+      const z = S.zaehler.find(x => x.id === a.zaehlerId), v = ui.lesen && ui.lesen.zid === a.zaehlerId && ui.lesen.erg;
+      if (z && v && Math.floor(v.wert) === Math.floor(stand)) z.lesen = { a: ui.lesen.art, n: v.text.length, k: v.k };
       const file = fd.get('foto'), fertig = () => { S.ablesungen.push(a); done('Zählerstand eingetragen ✓'); };
       if (!file || !file.size) { fertig(); return; }
       scaleImage(file, 1280, 0.7).then(data => blobs.put(a.id, data)).then(() => {
@@ -1796,6 +1956,7 @@
     e.target.value = '';
     pflFotosDazu(ui.ctx.plantId, files);
   });
+  document.addEventListener('change', e => { if (e.target.name === 'foto' && e.target.closest('[data-f=reading]')) zlStart(e.target.files[0]); });
   // Dateien zu einem Gerät hinzufügen
   document.addEventListener('change', e => {
     if (e.target.id !== 'datFile' || !e.target.files.length) return;
@@ -1835,30 +1996,62 @@
       else { setPlanImg(old); toast('Das Luftbild passt nicht in den Speicher des Geräts – es wurde nicht übernommen.', true); }
     }).catch(err => toast(imgError(err), true));
   });
-  let drag = null;
+  // Positionen anpassen: Pflanze wählen (Punkt antippen oder aus der Liste), dann auf die richtige Stelle tippen.
+  // Mit der Maus lässt sich ein Punkt zusätzlich ziehen; am Handy würde der Finger ihn verdecken.
+  let drag = null, gezogen = false;
+  const planProzent = e => { const r = $('#plan').getBoundingClientRect(); return r.width && r.height ? { x: +Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)).toFixed(2), y: +Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100)).toFixed(2) } : null; };
+  const planPin = id => [...document.querySelectorAll('#plan .pin')].find(el => el.dataset.pid === id);
+  function planWahl(id, zeigen) {
+    ui.planSel = id || null;
+    const plan = $('#plan'), sel = $('#planSel'); if (!plan) return;
+    plan.classList.toggle('setzen', !!id);
+    plan.querySelectorAll('.pin').forEach(el => el.classList.toggle('wahl', el.dataset.pid === id));
+    if (sel) sel.value = id || '';
+    const h = $('#planTipp'); if (h) h.textContent = id ? 'Jetzt auf die richtige Stelle im Bild tippen.' : 'Punkt antippen oder Pflanze aus der Liste wählen.';
+    const pin = id && planPin(id), box = $('#planbox');
+    if (zeigen && pin && box) box.scrollTo({ left: pin.offsetLeft - box.clientWidth / 2, top: pin.offsetTop - box.clientHeight / 2, behavior: 'smooth' });
+  }
+  function planSetzen(id, pos) {
+    const p = S.pflanzen.find(x => x.id === id), pin = planPin(id); if (!p || !pos) return;
+    ui.planUndo = { id, pos: p.pos ? Object.assign({}, p.pos) : null };
+    p.pos = pos; save();
+    if (pin) { pin.style.left = pos.x + '%'; pin.style.top = pos.y + '%'; }
+    const u = $('#planUndo'); if (u) u.disabled = false;
+  }
+  function planZoom(z) {
+    const box = $('#planbox'), plan = $('#plan'); if (!box || !plan) return;
+    const mx = (box.scrollLeft + box.clientWidth / 2) / plan.offsetWidth, my = (box.scrollTop + box.clientHeight / 2) / plan.offsetHeight;
+    ui.planZoom = Math.max(1, Math.min(4, z));
+    box.classList.toggle('gross', ui.planZoom > 1); plan.style.width = ui.planZoom * 100 + '%';
+    box.scrollLeft = mx * plan.offsetWidth - box.clientWidth / 2; box.scrollTop = my * plan.offsetHeight - box.clientHeight / 2;
+    const s = $('#planStufe'); if (s) s.textContent = ui.planZoom + '×';
+  }
+  // Ausschnitt merken, damit ein Neuzeichnen (z. B. durch den Abgleich) ihn nicht verschiebt
+  document.addEventListener('scroll', e => { if (e.target.id === 'planbox') ui.planPos = [e.target.scrollLeft, e.target.scrollTop]; }, true);
   document.addEventListener('pointerdown', e => {
-    const pin = e.target.closest('.plan.edit .pin');
-    if (!pin) return;
-    e.preventDefault(); drag = pin; pin.setPointerCapture(e.pointerId); pin.classList.add('hit');
+    gezogen = false;
+    const pin = e.pointerType === 'mouse' && !ui.planSel && e.target.closest('.plan.edit .pin');
+    if (pin) drag = { pin, x: e.clientX, y: e.clientY };
   });
   document.addEventListener('pointermove', e => {
     if (!drag) return;
     const plan = $('#plan');
-    if (!plan || !plan.contains(drag)) { drag = null; return; } // Ansicht hat inzwischen gewechselt
-    const r = plan.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    drag.style.left = Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)).toFixed(2) + '%';
-    drag.style.top = Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100)).toFixed(2) + '%';
+    if (!plan || !plan.contains(drag.pin)) { drag = null; return; } // Ansicht hat inzwischen gewechselt
+    if (!gezogen && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+    gezogen = true;
+    const pos = planProzent(e); if (!pos) return;
+    drag.pos = pos; drag.pin.classList.add('hit'); drag.pin.style.left = pos.x + '%'; drag.pin.style.top = pos.y + '%';
   });
-  const endDrag = () => {
-    if (!drag) return;
-    const p = S.pflanzen.find(x => x.id === drag.dataset.pid);
-    const x = parseFloat(drag.style.left), y = parseFloat(drag.style.top);
-    if (p && isNum(x) && isNum(y)) { p.pos = { x, y }; save(); }
-    drag.classList.remove('hit'); drag = null;
-  };
+  const endDrag = () => { if (!drag) return; if (gezogen && drag.pos) planSetzen(drag.pin.dataset.pid, drag.pos); drag.pin.classList.remove('hit'); drag = null; };
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.plan.edit')) return;
+    if (gezogen) { gezogen = false; return; } // gehört noch zum Ziehen
+    if (ui.planSel) { const id = ui.planSel; planSetzen(id, planProzent(e)); planWahl(null); toast('Position gespeichert'); return; }
+    const pin = e.target.closest('.pin'); if (pin) planWahl(pin.dataset.pid);
+  });
+  document.addEventListener('change', e => { if (e.target.id === 'planSel') planWahl(e.target.value, true); });
 
   window.addEventListener('hashchange', () => { if (/^#haushalt=/i.test(location.hash)) { checkJoinLink(); return; } closeSheet(); render(); });
 
@@ -1891,5 +2084,27 @@
 
   render();
   window.addEventListener('load', checkJoinLink);
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // ----- Updates: Die Version steht in sw.js. Einträge liegen getrennt davon im Gerätespeicher und bleiben beim Neuladen erhalten. -----
+  let updNeu = false, updReg = null;
+  const updFrei = () => !sheet.open && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+  async function updPruefen(laut) {
+    try {
+      if (updReg) updReg.update().catch(() => {});
+      const m = /hausmeister-(\d{8}-\d{4})/.exec(await fetch('sw.js', { cache: 'no-store' }).then(r => r.ok ? r.text() : ''));
+      if (!m) throw new Error('keine Version');
+      if (VERSION === 'dev' || m[1] === VERSION) { if (laut) toast('Du hast die neueste Version ✓'); return; }
+      updNeu = true;
+      if ($('#updbar')) return;
+      const b = document.createElement('div'); b.id = 'updbar'; b.className = 'updbar'; b.setAttribute('role', 'status');
+      b.innerHTML = '<span>Neue Version ist da</span><button class="btn primary sm" data-a="updLaden">Jetzt laden</button><button class="x" data-a="updSpaeter" aria-label="Später">' + icon('x') + '</button>';
+      document.body.appendChild(b);
+    } catch (e) { if (laut) toast('Gerade keine Verbindung – bitte später noch einmal versuchen', true); }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') updPruefen();
+    else if (updNeu && updFrei()) location.reload(); // im Hintergrund still aktualisieren, nie bei offenem Formular
+  });
+  setInterval(() => updPruefen(), 3600e3);
+  setTimeout(() => updPruefen(), 4000);
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').then(r => { updReg = r; }).catch(() => {});
 })();

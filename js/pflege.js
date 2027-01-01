@@ -49,6 +49,12 @@
     V('Forsythie', 'Zierstrauch', [3, 4], ['forsythie'], ['forsythia'], [nachBluete([4, 5]), kompost()]),
     V('Weigelie', 'Zierstrauch', [5, 6], ['weigelie'], ['weigela'], [nachBluete([6, 7]), kompost()]),
     V('Deutzie', 'Zierstrauch', [5, 6], ['deutzie', 'maiblumenstrauch', 'sternchenstrauch'], ['deutzia'], [nachBluete([6, 7]), kompost()]),
+    V('Blutjohannisbeere', 'Zierstrauch', [4, 5], ['blutjohannisbeere'], ['ribessanguineum'], [nachBluete([5]), kompost()]),
+    V('Kolkwitzie (Perlmuttstrauch)', 'Zierstrauch', [5, 6], ['kolkwitzie', 'perlmuttstrauch'], ['kolkwitzia'], [nachBluete([6, 7]), kompost()]),
+    V('Mandelbäumchen', 'Zierstrauch', [4], ['mandelbäumchen'], ['prunustriloba'], [
+      c('schnitt', 'Kräftig schneiden nach der Blüte', [4, 5], 'Gleich nach der Blüte alle abgeblühten Triebe auf 2–4 Knospen (etwa 10–20 cm) kürzen. Daraus wachsen die Triebe, die nächstes Jahr blühen.'),
+      c('sonst', 'Auf Spitzendürre achten', [5, 6], 'Welke, braune Triebspitzen deuten auf einen Pilz (Monilia) hin. Sofort 15–20 cm bis ins gesunde Holz zurückschneiden, in den Restmüll geben und die Schere reinigen.'),
+      c('sonst', 'Wildtriebe entfernen', [6, 7], 'Bei Stämmchen Triebe aus dem Stamm und aus dem Boden abreißen, sonst überwuchern sie die Krone.'), kompost()]),
     V('Gartenjasmin (Pfeifenstrauch)', 'Zierstrauch', [5, 6], ['gartenjasmin', 'bauernjasmin', 'pfeifenstrauch'], ['philadelphus'], [nachBluete([7]), kompost()]),
     V('Frühlingsspiere (weiß)', 'Zierstrauch', [4, 5], ['spiere', 'brautspiere', 'prachtspiere', 'schneespiere', 'rispenspiere'], ['spiraeavanhouttei', 'spiraeacinerea', 'spiraeaarguta', 'spiraea'], [nachBluete([5, 6]), kompost()]),
     V('Sommerspiere', 'Zierstrauch', [6, 7, 8], ['spiere', 'sommerspiere', 'rosaspiere'], ['spiraeajaponica', 'spiraea'], [
@@ -193,7 +199,7 @@
   ];
   // Klingen ähnlich, sind aber etwas anderes: dafür nichts vorschlagen
   const NEIN = ['blumenhartriegel', 'stockrose', 'christrose', 'lenzrose', 'schneerose', 'seerose', 'zierquitte', 'apfelbeere', 'apfeldorn', 'apfelminze', 'granatapfel', 'zierapfel', 'zierbirne', 'zierkirsche',
-    'kornelkirsche', 'heckenkirsche', 'blasenspiere', 'blutjohannisbeere', 'zierjohannisbeere', 'kletterhortensie', 'zwergmispel', 'sommeraster', 'rosenkohl', 'rosenwaldmeister', 'haselnussbaum'];
+    'kornelkirsche', 'heckenkirsche', 'blasenspiere', 'zierjohannisbeere', 'kletterhortensie', 'zwergmispel', 'sommeraster', 'rosenkohl', 'rosenwaldmeister', 'haselnussbaum'];
   const glatt = s => String(s || '').toLowerCase().replace(/[^a-zäöüß]/g, '');
 
   // Passende Vorlagen zu einer Pflanze (leer, eine oder mehrere zur Auswahl)

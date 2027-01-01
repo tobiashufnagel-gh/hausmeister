@@ -34,12 +34,13 @@
     schnitt: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
     datei: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+    bild: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
     foto: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>'
   };
   const icon = n => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
 
   // ---------- Speicher ----------
-  const VERSION = '20270101-2111'; // setzt upload-vorbereiten.ps1
+  const VERSION = '20270101-2122'; // setzt upload-vorbereiten.ps1
   const KEY = 'hausmeister.v1', KEY_IMG = 'hausmeister.plan', KEY_IMGT = 'hausmeister.planT';
   // Diese Listen werden im Haushalt abgeglichen (Eintrag für Eintrag). Der Name in den Einstellungen bleibt pro Gerät.
   const COLLS = ['tasks', 'log', 'zaehler', 'ablesungen', 'pflanzen', 'projekte', 'reparaturen', 'muell', 'abfallinfo', 'geraete', 'notfall', 'meta'];
@@ -1073,7 +1074,7 @@
     return '<h2 class="sec" style="margin-left:0">Dateien' + (l.length ? ' <span>' + l.length + '</span>' : '') + '</h2>' +
       (l.length ? '<div class="card klist">' + l.map(d => '<button class="krow" data-a="datei" data-g="' + esc(g.id) + '" data-id="' + esc(d.id) + '">' + icon(d.typ === 'pdf' ? 'datei' : 'foto') + '<span class="grow">' + esc(d.name) + '</span><span class="muted small">' + groesse(d.b) + '</span></button>').join('') + '</div>'
         : '<p class="muted small">Rechnung, Garantieschein oder Handbuch als PDF oder Foto ablegen.</p>') +
-      '<p style="margin-top:10px"><button class="btn block" data-a="dateiNeu">' + icon('plus') + 'Dateien hinzufügen</button></p><input type="file" id="datFile" accept="application/pdf,.pdf,image/*" multiple hidden>';
+      fotoKnoepfe('#datFile', 'Dateien hinzufügen', 'plus') + '<input type="file" id="datFile" accept="application/pdf,.pdf,image/*" multiple hidden>';
   }
   async function dateienDazu(gid, files) {
     let ok = 0; const fehler = [];
@@ -1248,12 +1249,31 @@
   const closeSheet = () => { if (sheet.open) sheet.close(); };
   sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
 
+  // Foto direkt mit der Kamera aufnehmen oder ein vorhandenes wählen (am PC gibt es nur die Auswahl)
+  const MIT_KAMERA = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
+  const fotoKnoepfe = (ziel, galerie, ic) => '<div class="fotokn">' + (MIT_KAMERA ? '<button type="button" class="btn" data-a="fotoKamera" data-id="' + ziel + '">' + icon('foto') + 'Foto aufnehmen</button>' : '') +
+    '<button type="button" class="btn" data-a="fotoWahl" data-id="' + ziel + '">' + icon(ic || 'bild') + (MIT_KAMERA ? galerie : galerie === 'Aus Galerie' ? 'Foto auswählen' : galerie) + '</button></div>';
+  function fotoOeffnen(ziel, kamera) {
+    const i = sheet.querySelector('input[type=file]' + ziel); if (!i) return;
+    if (!i.dataset.acc) i.dataset.acc = i.accept;
+    i.accept = kamera ? 'image/*' : i.dataset.acc; // die Kamera öffnet sich nur, wenn ausschließlich Bilder erlaubt sind
+    if (kamera) i.setAttribute('capture', 'environment'); else i.removeAttribute('capture');
+    i.click();
+  }
+  function fotoVorschau(i) {
+    const v = i.closest('.fotowahl') && i.closest('.fotowahl').querySelector('.fotowahl-v'), file = i.files[0]; if (!v) return;
+    v.innerHTML = '';
+    if (!file) return;
+    v.innerHTML = '<img alt="Gewähltes Foto"><span>Foto ausgewählt – wird beim Speichern übernommen</span>';
+    const im = v.querySelector('img'), url = URL.createObjectURL(file);
+    im.onload = () => URL.revokeObjectURL(url); im.onerror = () => { URL.revokeObjectURL(url); im.remove(); }; im.src = url;
+  }
   function field(f) {
     const v = f.value == null ? '' : f.value, req = f.required ? ' required' : '';
     if (f.type === 'monate') return '<label>' + esc(f.label) + '</label><div class="mchips">' + MON.map((n, i) =>
       '<label><input type="checkbox" name="' + f.name + '" value="' + (i + 1) + '"' + ((v || []).includes(i + 1) ? ' checked' : '') + '><span>' + n + '</span></label>').join('') + '</div>';
     if (f.type === 'select') return '<label>' + esc(f.label) + '<select name="' + f.name + '">' + f.options.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === v ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
-    if (f.type === 'foto') return '<label>' + esc(f.label) + '<input type="file" name="' + f.name + '" accept="image/*"></label>';
+    if (f.type === 'foto') return '<div class="fotowahl" role="group" aria-label="' + esc(f.label) + '"><span>' + esc(f.label) + '</span>' + fotoKnoepfe('[name=' + f.name + ']', 'Aus Galerie') + '<input type="file" name="' + f.name + '" accept="image/*" hidden><div class="fotowahl-v" aria-live="polite"></div></div>';
     if (f.type === 'textarea') return '<label>' + esc(f.label) + '<textarea name="' + f.name + '"' + req + '>' + esc(v) + '</textarea></label>';
     if (f.type === 'dec') return '<label>' + esc(f.label) + '<input name="' + f.name + '" inputmode="decimal" value="' + esc(v === '' ? '' : String(v).replace('.', ',')) + '"' + req + ' placeholder="' + esc(f.ph || '') + '"></label>';
     return '<label>' + esc(f.label) + '<input type="' + (f.type || 'text') + '" name="' + f.name + '" value="' + esc(v) + '"' + req + (f.list ? ' list="dl-' + f.name + '"' : '') + ' placeholder="' + esc(f.ph || '') + '">' +
@@ -1331,7 +1351,7 @@
     const s = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
     c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
     const art = z.lesen && z.lesen.a || (/garten/i.test(z.name) ? 'rolle' : /pellet|heiz|brennstoff/i.test(z.name) ? 'schirm' : 'digital'), L = ui.lesen = { zid: z.id, bild: c, art, rahmen: null, erg: null, lauf: 0 };
-    feld.closest('label').insertAdjacentHTML('afterend', '<div id="zl"><p><b>Ziehe einen Rahmen um die Ziffern</b><br><span class="muted small">Möglichst knapp und ohne Einheit. Danach liest die App die Zahl.</span></p>' +
+    feld.closest('.fotowahl').insertAdjacentHTML('afterend', '<div id="zl"><p><b>Ziehe einen Rahmen um die Ziffern</b><br><span class="muted small">Möglichst knapp und ohne Einheit. Danach liest die App die Zahl.</span></p>' +
       '<div class="pills"><button type="button" data-a="zlArt" data-id="digital"' + (art === 'digital' ? ' class="on"' : '') + '>Digitalanzeige</button><button type="button" data-a="zlArt" data-id="rolle"' + (art === 'rolle' ? ' class="on"' : '') + '>Rollenzählwerk</button><button type="button" data-a="zlArt" data-id="schirm"' + (art === 'schirm' ? ' class="on"' : '') + '>Bildschirm</button><button type="button" data-a="zlDreh">' + icon('dreh') + 'Drehen</button></div>' +
       '<div class="zl-bild"><canvas aria-label="Zählerfoto, Rahmen um die Ziffern ziehen"></canvas><i hidden></i></div><div id="zlErg" aria-live="polite"></div></div>');
     const box = $('#zl .zl-bild'), cv = box.querySelector('canvas'), ra = box.querySelector('i');
@@ -1382,7 +1402,7 @@
     const l = p.fotos || [];
     return (l.length ? '<button class="nf-foto pfl-titel" data-a="pfFoto" data-id="' + esc(l[0].id) + '"><img data-foto="' + esc(l[0].id) + '" alt="Foto: ' + esc(plantName(p)) + '"></button>' : bspGross(p)) +
       (l.length > 1 ? '<div class="fotos" style="margin-top:8px">' + l.slice(1).map(f => '<button data-a="pfFoto" data-id="' + esc(f.id) + '"><img data-foto="' + esc(f.id) + '_t" alt="Foto vom ' + (f.d ? fmtDate(f.d) : 'unbekannten Datum') + '"><span>' + (f.d ? fmtDate(f.d) : '') + '</span></button>').join('') + '</div>' : '') +
-      (l.length < FOTO_MAX ? '<p style="margin-top:10px"><button class="btn sm" data-a="pfNeu">' + icon('foto') + (l.length ? 'Weiteres Foto' : 'Foto hinzufügen') + '</button></p><input type="file" id="pfFile" accept="image/*" multiple hidden>' : '');
+      (l.length < FOTO_MAX ? fotoKnoepfe('#pfFile', 'Aus Galerie') + '<input type="file" id="pfFile" accept="image/*" multiple hidden>' : '');
   }
   const dropPflFotos = p => (p.fotos || []).forEach(f => { dropFoto(f.id); dropFoto(f.id + '_t'); });
   async function pflFotosDazu(pid, files) {
@@ -1481,7 +1501,8 @@
     plant: el => plantSheet(el.dataset.id),
     plantNew: () => plantForm(null),
     plantEdit: () => plantForm(S.pflanzen.find(p => p.id === ui.ctx.plantId)),
-    pfNeu: () => $('#pfFile').click(),
+    fotoKamera: el => fotoOeffnen(el.dataset.id, true),
+    fotoWahl: el => fotoOeffnen(el.dataset.id, false),
     pfFoto: el => pflFotoSheet(ui.ctx.plantId, el.dataset.id),
     pfTitel: () => {
       const { pfPlant, pfId } = ui.ctx, p = S.pflanzen.find(x => x.id === pfPlant), f = p && (p.fotos || []).find(x => x.id === pfId); if (!f) return;
@@ -1555,7 +1576,6 @@
       S.geraete = S.geraete.filter(x => x.id !== ui.ctx.gerId); done('Gelöscht');
     },
     gerImport: () => $('#gerFile').click(),
-    dateiNeu: () => $('#datFile').click(),
     datei: el => dateiSheet(el.dataset.g, el.dataset.id),
     dateiName: () => {
       const { dGer, dId } = ui.ctx, d = (S.geraete.find(x => x.id === dGer).dateien || []).find(x => x.id === dId); if (!d) return;
@@ -1956,11 +1976,12 @@
     e.target.value = '';
     pflFotosDazu(ui.ctx.plantId, files);
   });
-  document.addEventListener('change', e => { if (e.target.name === 'foto' && e.target.closest('[data-f=reading]')) zlStart(e.target.files[0]); });
+  document.addEventListener('change', e => { if (e.target.name !== 'foto' || e.target.type !== 'file') return; fotoVorschau(e.target); if (e.target.closest('[data-f=reading]')) zlStart(e.target.files[0]); });
   // Dateien zu einem Gerät hinzufügen
   document.addEventListener('change', e => {
     if (e.target.id !== 'datFile' || !e.target.files.length) return;
-    const files = Array.from(e.target.files);
+    const neu = e.target.hasAttribute('capture'); // Kamerafotos heißen sonst alle „image.jpg“
+    const files = Array.from(e.target.files).map(f => neu ? new File([f], 'Foto vom ' + fmtDate(today()) + '.jpg', { type: f.type || 'image/jpeg' }) : f);
     e.target.value = '';
     dateienDazu(ui.ctx.gerId, files);
   });

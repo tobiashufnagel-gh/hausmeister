@@ -218,6 +218,18 @@ table.cal { border-collapse: collapse; width: 100%; min-width: 640px; font-size:
 .wx-tip { margin-top: 8px; font-size: 14.5px; }
 .wx-tip.erste { font-weight: 650; margin-top: 12px; }
 
+/* ---------- Jahresvergleich der Zähler ---------- */
+.jb { display: grid; gap: 10px; }
+.jb > div { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 2px 10px; }
+.jb-b { height: 14px; background: var(--surface-2); border-radius: 7px; overflow: hidden; }
+.jb-b i { display: block; height: 100%; background: var(--primary); border-radius: 7px; }
+.jb small { grid-column: 2 / -1; color: var(--muted); }
+.jt { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.jt th, .jt td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.jt th:first-child { text-align: left; }
+.jt td.teil { color: var(--muted); }
+.jt .sum th, .jt .sum td { font-weight: 700; border-bottom: 0; }
+
 /* ---------- Grundstücksplan ---------- */
 .plan { position: relative; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--surface-2); user-select: none; }
 .plan img { display: block; width: 100%; height: auto; }

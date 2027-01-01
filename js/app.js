@@ -522,7 +522,10 @@
         '<button class="card plant" data-a="plant" data-id="' + p.id + '"><span><b>' + esc(plantName(p)) + '</b>' + ((p.anzahl || 1) > 1 ? ' <span class="chip">' + p.anzahl + ' ×</span>' : '') + '</span>' +
         '<em>' + esc(p.botanisch || '') + '</em><span class="small muted">' + esc(p.kat || '') + '</span>' +
         '<span class="months" aria-label="Blütezeit">' + MON.map((n, i) => '<span class="' + ((p.bluete || []).includes(i + 1) ? 'on' : '') + (i + 1 === cur ? ' cur' : '') + '">' + n[0] + '</span>').join('') + '</span></button>').join('') + '</div>').join('')
-        : '<div class="empty">Keine Pflanzen in dieser Ansicht.</div>');
+        : '<div class="empty">Keine Pflanzen in dieser Ansicht.</div>') +
+      '<h2 class="sec">Pflanzenliste als Datei</h2><div class="card"><p class="muted">Mit einer Pflanzendatei bekommt jeder Haushalt seine eigene Bepflanzung – samt Pflegeplan und Position im Plan.</p>' +
+      '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="pflExport">Liste herunterladen</button><button class="btn" data-a="pflImport">Liste einlesen</button></p>' +
+      '<input type="file" id="pflFile" accept="application/json,.json" hidden></div>';
   }
 
   // ----- Grundstücksplan -----
@@ -703,7 +706,24 @@
     const tage = mins.map((v, i) => isNum(v) ? '<div><span class="muted small">' + ['Heute', 'Morgen', 'Übermorgen'][i] + '</span><b class="' + (v <= 0 ? 'kalt' : '') + '">' + num(v, 0) + '°</b><span class="muted small">bis ' + (isNum(maxs[i]) ? num(maxs[i], 0) + '°' : '–') + '</span></div>' : '').join('');
     return '<h2 class="sec">Wetter</h2><div class="card wx ' + level + '"><div class="wx-top"><div class="wx-cur">' + (cur != null ? grad(cur) : '–') + '</div><div class="muted small">Außentemperatur<br>' + quelle + '</div></div>' +
       (tage ? '<div class="wx-tage">' + tage + '</div>' : o ? '<p class="muted small" style="margin-top:8px">Vorhersage wird geladen …</p>' : '<p class="muted small" style="margin-top:8px">Für die Vorhersage der nächsten Nächte bitte unter „Mehr“ den Ort angeben.</p>') +
+      (stOk ? wxStation() : '') +
       tips.map((t, i) => '<p class="wx-tip' + (i === 0 ? ' erste' : '') + '">' + esc(t) + '</p>').join('') + '</div>';
+  }
+  // Kurzprognose aus der eigenen Station: Text von Home Assistant, sonst Barometer-Regel aus der Druckänderung (hPa je Stunde).
+  function wxStation() {
+    const s = station, dt = s.dt;
+    const regel = !isNum(dt) ? '' : dt <= -1.5 ? 'Luftdruck fällt stark – Sturm oder kräftiger Regen möglich' : dt <= -0.5 ? 'Luftdruck fällt – es wird unbeständiger' :
+      dt >= 1.5 ? 'Luftdruck steigt stark – rasche Besserung, oft windig' : dt >= 0.5 ? 'Luftdruck steigt – es wird freundlicher' : 'Luftdruck stabil – das Wetter bleibt, wie es ist';
+    const text = s.tend || regel;
+    const pfeil = !isNum(dt) ? '' : dt <= -0.5 ? ' ↓' : dt >= 0.5 ? ' ↑' : ' →';
+    const werte = [
+      s.regen ? 'es regnet' : '',
+      isNum(s.wind) ? 'Wind ' + num(s.wind, 0) + ' km/h' + (isNum(s.boen) ? ', Böen ' + num(s.boen, 0) : '') : '',
+      isNum(s.feuchte) ? 'Luftfeuchte ' + num(s.feuchte, 0) + ' %' : '',
+      isNum(s.druck) ? num(s.druck, 0) + ' hPa' + pfeil : ''
+    ].filter(Boolean).join(' · ');
+    if (!text && !werte) return '';
+    return '<div class="wx-st"><span class="muted small">Nächste Stunden laut eigener Station</span>' + (text ? '<b>' + esc(text) + '</b>' : '') + (werte ? '<span class="muted small">' + esc(werte) + '</span>' : '') + '</div>';
   }
   function wxSettings() {
     const o = ort(), stOk = stationOk();
@@ -1114,6 +1134,13 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     },
     import: () => $('#importFile').click(),
+    pflExport: () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ hausmeister: 'pflanzen', pflanzen: S.pflanzen }, null, 2)], { type: 'application/json' }));
+      a.download = 'hausmeister-pflanzen-' + iso(today()) + '.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    },
+    pflImport: () => $('#pflFile').click(),
     reset: () => {
       const y = window.HMSync, verbunden = y && y.code;
       if (!confirm('Wirklich ALLE Einträge auf diesem Gerät löschen und die Startdaten wiederherstellen?' + (verbunden ? '\n\nDie Verbindung zum Haushalt wird dabei getrennt; die Daten der anderen Geräte bleiben erhalten.' : ''))) return;
@@ -1316,6 +1343,33 @@
       rd.readAsText(el.files[0]);
     }
   });
+  // Pflanzenliste (.json) einlesen – ersetzt die vorhandene Liste oder ergänzt sie
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'pflFile' || !e.target.files[0]) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const j = JSON.parse(rd.result), list = Array.isArray(j) ? j : j && j.pflanzen;
+        if (!Array.isArray(list)) throw new Error('Format');
+        const txt = (v, n) => typeof v === 'string' ? v.trim().slice(0, n || 200) : '';
+        const neu = list.filter(x => x && typeof x === 'object' && txt(x.name)).map(x => {
+          const p = { id: uid(), name: txt(x.name), botanisch: txt(x.botanisch), sorte: txt(x.sorte), kat: txt(x.kat), standort: txt(x.standort),
+            status: x.status === 'vorschlag' ? 'vorschlag' : 'gepflanzt', bluete: x.bluete, anzahl: isNum(x.anzahl) && x.anzahl > 0 ? Math.round(x.anzahl) : 1, notiz: txt(x.notiz, 2000),
+            pflege: (Array.isArray(x.pflege) ? x.pflege : []).filter(c => c && typeof c === 'object').map(c => ({ id: uid(), typ: txt(c.typ, 20) || 'sonst', titel: txt(c.titel), monate: c.monate, anleitung: txt(c.anleitung, 4000) })) };
+          if (x.pos && isNum(x.pos.x) && isNum(x.pos.y)) p.pos = { x: Math.min(100, Math.max(0, x.pos.x)), y: Math.min(100, Math.max(0, x.pos.y)) };
+          return p;
+        });
+        if (!neu.length) throw new Error('leer');
+        const ersetzen = S.pflanzen.length > 0 && confirm(neu.length + ' Pflanzen gefunden.\n\nOK = die vorhandenen ' + S.pflanzen.length + ' Pflanzen durch diese Liste ERSETZEN.\nAbbrechen = weitere Auswahl.');
+        if (!ersetzen && S.pflanzen.length && !confirm('Die ' + neu.length + ' Pflanzen zur vorhandenen Liste HINZUFÜGEN?')) return;
+        S.pflanzen = ersetzen ? neu : S.pflanzen.concat(neu);
+        S = norm(S); save(); render(true);
+        toast(neu.length + ' Pflanzen ' + (ersetzen ? 'eingelesen, alte Liste ersetzt' : 'hinzugefügt'));
+      } catch (err) { toast('Das ist keine gültige Pflanzenliste', true); }
+    };
+    rd.readAsText(e.target.files[0]);
+    e.target.value = '';
+  });
   // Geräteliste (.json) einlesen – z. B. aus dem Anlagen-Steckbrief erzeugt
   document.addEventListener('change', e => {
     if (e.target.id !== 'gerFile' || !e.target.files[0]) return;
@@ -1410,6 +1464,11 @@
     // Messwert der eigenen Wetterstation (von Home Assistant in den Haushalt geschrieben)
     station(v) {
       station = v && typeof v === 'object' && isNum(v.t) && isNum(v.ts) ? { t: v.t, ts: v.ts } : null;
+      if (station) {
+        ['druck', 'dt', 'wind', 'boen', 'feuchte'].forEach(k => { if (isNum(v[k])) station[k] = v[k]; });
+        if (typeof v.tend === 'string' && v.tend && !/^(unknown|unavailable|none)$/i.test(v.tend)) station.tend = v.tend.slice(0, 80);
+        if (v.regen === true || v.regen === 'on') station.regen = true;
+      }
       lsSet(KEY_ST, station ? JSON.stringify(station) : '');
       if (route().name === 'heute') render(true);
     },

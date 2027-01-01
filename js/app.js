@@ -31,19 +31,32 @@
     check: '<path d="M20 6 9 17l-5-5"/>', plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
     chev: '<path d="m9 18 6-6-6-6"/>', edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     schnitt: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/>',
-    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    foto: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>'
   };
   const icon = n => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
 
   // ---------- Speicher ----------
-  const KEY = 'hausmeister.v1', KEY_IMG = 'hausmeister.plan';
+  const KEY = 'hausmeister.v1', KEY_IMG = 'hausmeister.plan', KEY_IMGT = 'hausmeister.planT';
+  // Diese Listen werden im Haushalt abgeglichen (Eintrag für Eintrag). Der Name in den Einstellungen bleibt pro Gerät.
+  const COLLS = ['tasks', 'log', 'zaehler', 'ablesungen', 'pflanzen', 'projekte', 'reparaturen', 'muell', 'abfallinfo', 'meta'];
+  const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { if (v == null || v === '') localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* voll */ } };
   const isDate = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s);
   const isNum = v => typeof v === 'number' && isFinite(v);
   // Bringt geladene oder eingespielte Daten in die erwartete Form, damit fehlende Felder die App nicht lahmlegen.
   function norm(d) {
     const objs = a => Array.isArray(a) ? a.filter(x => x && typeof x === 'object') : [];
     const months = a => Array.isArray(a) ? a.map(Number).filter(m => m >= 1 && m <= 12) : [];
-    ['tasks', 'log', 'zaehler', 'ablesungen', 'pflanzen', 'projekte'].forEach(k => { d[k] = objs(d[k]); });
+    COLLS.forEach(k => { d[k] = objs(d[k]); });
+    d.reparaturen = d.reparaturen.filter(r => r.id != null);
+    d.reparaturen.forEach(r => {
+      r.titel = String(r.titel || 'Reparatur');
+      if (!['hoch', 'normal', 'niedrig'].includes(r.prio)) r.prio = 'normal';
+      if (!isDate(r.erstellt)) r.erstellt = iso(new Date());
+    });
+    d.muell.forEach(k => { k.name = String(k.name || 'Abfuhrkalender'); k.termine = objs(k.termine).filter(e => isDate(e.d)).map(e => ({ d: e.d, t: String(e.t || 'Abfuhr') })); });
+    d.abfallinfo.forEach(h => { h.titel = String(h.titel || 'Info'); });
     if (!d.settings || typeof d.settings !== 'object') d.settings = {};
     if (typeof d.settings.name !== 'string') d.settings.name = '';
     d.tasks = d.tasks.filter(t => t.id != null);
@@ -76,7 +89,7 @@
   function load() {
     let d = null;
     try { const r = JSON.parse(localStorage.getItem(KEY)); if (r && r.v) d = norm(r); } catch (e) { /* defekt -> neu */ }
-    if (!d) d = window.SEED();
+    if (!d) d = norm(window.SEED());
     try { planImg = localStorage.getItem(KEY_IMG); } catch (e) { /* kein Speicher */ }
     if (d.plan) { // früherer Stand: Bild lag in den Hauptdaten
       const old = d.plan.img; delete d.plan;
@@ -84,15 +97,78 @@
     }
     return d;
   }
-  function save() {
+  function saveLocal() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
     catch (e) { toast('Nicht gespeichert – der Speicher des Geräts ist voll. Bitte unter „Mehr“ eine Sicherung herunterladen.', true); return false; }
   }
+  function save() { const ok = saveLocal(); if (window.HMSync) window.HMSync.onLocalSave(); return ok; }
   function setPlanImg(v) {
     planImg = v || null;
     try { if (planImg) localStorage.setItem(KEY_IMG, planImg); else localStorage.removeItem(KEY_IMG); return true; } catch (e) { return false; }
   }
-  const ui = { gartenTab: 'aufgaben', monat: new Date().getMonth() + 1, pflFilter: 'gepflanzt', hausKat: 'Alle', ctx: null };
+  // Vom Nutzer gesetztes/entferntes Luftbild: zusätzlich im Haushalt vermerken, damit die anderen Geräte es nachladen.
+  function userPlanImg(v) {
+    if (!setPlanImg(v)) return false;
+    S.meta = S.meta.filter(x => x.id !== 'plan');
+    if (v) { const t = Date.now(); S.meta.push({ id: 'plan', t }); lsSet(KEY_IMGT, String(t)); if (window.HMSync) window.HMSync.queueBlob('plan'); }
+    else { lsSet(KEY_IMGT, ''); if (window.HMSync) window.HMSync.delBlob('plan'); }
+    save();
+    return true;
+  }
+  const planMeta = () => S.meta.find(x => x.id === 'plan');
+  // Nach einem Abgleich: hat ein anderes Gerät das Luftbild geändert, hier nachladen.
+  function syncPlanImg() {
+    const m = planMeta(), t = m ? String(m.t) : '', have = lsGet(KEY_IMGT) || '';
+    if (t === have) return;
+    if (!m) { setPlanImg(null); lsSet(KEY_IMGT, ''); return; }
+    if (window.HMSync) window.HMSync.fetchBlob('plan').then(v => {
+      if (!v) return;
+      if (setPlanImg(v)) { lsSet(KEY_IMGT, t); if (route().name === 'garten') render(true); }
+    });
+  }
+  // Fotos (Zählerbilder) liegen in der Browser-Datenbank, nicht im kleinen Hauptspeicher.
+  const blobs = (() => {
+    let dbp = null;
+    const mem = new Map();
+    const db = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('hausmeister', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('b');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => { dbp = null; rej(r.error); };
+    }));
+    const tx = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction('b', mode), q = fn(t.objectStore('b')); t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error); }); };
+    const local = async id => { if (mem.has(id)) return mem.get(id); let v = null; try { v = await tx('readonly', s => s.get(id)) || null; } catch (e) { /* keine Datenbank */ } if (v) mem.set(id, v); return v; };
+    return {
+      local,
+      async get(id) {
+        let v = await local(id);
+        if (!v && window.HMSync) { v = await window.HMSync.fetchBlob(id); if (v) { mem.set(id, v); try { await tx('readwrite', s => s.put(v, id)); } catch (e) { /* nur im Speicher */ } } }
+        return v;
+      },
+      async put(id, v) { await tx('readwrite', s => s.put(v, id)); mem.set(id, v); },
+      async del(id) { mem.delete(id); try { await tx('readwrite', s => s.delete(id)); } catch (e) { /* egal */ } }
+    };
+  })();
+  // Bild verkleinern; Riesenfotos werden vor dem Entpacken abgelehnt.
+  function scaleImage(file, max, q) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file), im = new Image();
+      im.onload = () => {
+        if (!im.width || !im.height || im.width * im.height > 40e6) { URL.revokeObjectURL(url); rej(new Error('gross')); return; }
+        const k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        const data = c.toDataURL('image/jpeg', q);
+        c.width = c.height = 0;
+        res(data);
+      };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('lesen')); };
+      im.src = url;
+    });
+  }
+  const imgError = e => e && e.message === 'gross' ? 'Das Bild ist zu groß (über 40 Megapixel). Bitte ein kleineres Foto wählen.' : 'Das Bild konnte nicht gelesen werden';
+  const ui = { gartenTab: 'aufgaben', monat: new Date().getMonth() + 1, pflFilter: 'gepflanzt', hausKat: 'Alle', hausTab: 'wartung', ctx: null };
 
   // ---------- Aufgaben-Logik ----------
   const CARE = { schnitt: 'Schnitt', duengen: 'Düngen', ernte: 'Ernte', schutz: 'Schutz', sonst: 'Pflege' };
@@ -204,6 +280,52 @@
   }
   const openCount = () => allTasks().filter(t => ['ueber', 'faellig'].includes(status(t).state)).length;
 
+  // ---------- Müllabfuhr & Reparaturen (Helfer) ----------
+  const muellFarbe = t => /bio|braun/i.test(t) ? 'bio' : /papier|pappe|blau/i.test(t) ? 'papier' : /gelb|wertstoff|leicht|plastik/i.test(t) ? 'gelb' : /glas/i.test(t) ? 'glas' : /rest|grau|schwarz/i.test(t) ? 'rest' : 'sonst';
+  function muellTermine(n) {
+    const from = iso(today()), by = {};
+    S.muell.forEach(k => k.termine.forEach(e => { if (e.d >= from) (by[e.d] = by[e.d] || []).push(e.t); }));
+    return Object.keys(by).sort().slice(0, n).map(d => ({ d, arten: [...new Set(by[d])] }));
+  }
+  function muellRow(x) {
+    const n = days(today(), parse(x.d));
+    const tag = n === 0 ? 'Heute' : n === 1 ? 'Morgen' : parse(x.d).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    return '<div class="row"><span class="grow"><b>' + esc(tag) + '</b>' + (n > 1 ? ' <span class="muted small">in ' + n + ' Tagen</span>' : n === 1 ? ' <span class="muted small">heute Abend rausstellen</span>' : '') + '</span>' +
+      '<span class="mtags">' + x.arten.map(a => '<span class="chip m-' + muellFarbe(a) + '">' + esc(a) + '</span>').join('') + '</span></div>';
+  }
+  // Liest die Termine aus einer Kalenderdatei (.ics) der Müllabfuhr.
+  function parseIcs(text) {
+    const lines = String(text).replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '').split('\n');
+    const un = s => s.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim();
+    let name = '', ev = null, rrule = false;
+    const seen = new Set(), out = [];
+    for (const line of lines) {
+      const i = line.indexOf(':');
+      if (i < 0) continue;
+      const key = line.slice(0, i).split(';')[0].trim().toUpperCase(), val = line.slice(i + 1);
+      if (key === 'BEGIN' && val.trim().toUpperCase() === 'VEVENT') ev = {};
+      else if (key === 'END' && val.trim().toUpperCase() === 'VEVENT') {
+        if (ev && ev.d && ev.t && !seen.has(ev.d + ev.t)) { seen.add(ev.d + ev.t); out.push({ d: ev.d, t: ev.t }); }
+        ev = null;
+      }
+      else if (!ev) { if (key === 'X-WR-CALNAME') name = un(val); }
+      else if (key === 'SUMMARY') ev.t = un(val).slice(0, 60);
+      else if (key === 'DTSTART') { const m = val.match(/(\d{4})(\d\d)(\d\d)/); if (m) ev.d = m[1] + '-' + m[2] + '-' + m[3]; }
+      else if (key === 'RRULE') rrule = true;
+    }
+    out.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+    return { name, termine: out, rrule };
+  }
+  const PRIO = { hoch: 'Dringend', normal: 'Normal', niedrig: 'Irgendwann' }, PORD = { hoch: 0, normal: 1, niedrig: 2 };
+  const repOffen = () => S.reparaturen.filter(r => r.status !== 'erledigt').sort((a, b) => PORD[a.prio] - PORD[b.prio] || (a.erstellt < b.erstellt ? -1 : 1));
+  function repCard(r) {
+    const done = r.status === 'erledigt';
+    return '<button class="card task st-' + (done ? 'ok' : r.prio === 'hoch' ? 'ueber' : 'neu') + '" data-a="rep" data-id="' + esc(r.id) + '">' +
+      '<span class="ic">' + icon('haus') + '</span><span class="main"><b>' + esc(r.titel) + '</b><small>' +
+      esc([r.ort, done && r.erledigtAm ? 'erledigt am ' + fmtShort(r.erledigtAm) : 'seit ' + fmtShort(r.erstellt), r.wer].filter(Boolean).join(' · ')) + '</small></span>' +
+      '<span class="chip st-' + (done ? 'ok' : r.prio === 'hoch' ? 'ueber' : 'neu') + '">' + (done ? 'Erledigt ✓' : PRIO[r.prio]) + '</span></button>';
+  }
+
   // ---------- Ansichten ----------
   const V = {};
 
@@ -218,6 +340,7 @@
     const gruss = (h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend') + (S.settings.name ? ', ' + esc(S.settings.name) : '');
     const datum = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
     const jHaus = jetzt.filter(x => x.t.bereich === 'haus'), jGarten = jetzt.filter(x => x.t.bereich === 'garten');
+    const mt = muellTermine(3).filter(x => days(today(), parse(x.d)) <= 14), rep = repOffen();
     const meters = S.zaehler.map(z => {
       const r = readings(z.id), l = r[r.length - 1];
       const alt = l ? days(parse(l.datum), today()) : null;
@@ -235,25 +358,64 @@
       (jHaus.length ? '<h2 class="sec">Haus – jetzt zu tun <span>' + jHaus.length + '</span></h2><div class="stack">' + jHaus.map(x => taskCard(x.t, x.st)).join('') + '</div>' : '') +
       (jGarten.length ? '<h2 class="sec">Garten – jetzt zu tun <span>' + jGarten.length + '</span></h2><div class="stack">' + jGarten.map(x => taskCard(x.t, x.st)).join('') + '</div>' : '') +
       (bald.length ? '<h2 class="sec">Demnächst <span>' + bald.length + '</span></h2><div class="stack">' + bald.map(x => taskCard(x.t, x.st)).join('') + '</div>' : '') +
-      '<h2 class="sec">Zählerstände</h2><div class="card">' + (meters || '<span class="muted">Noch keine Zähler angelegt.</span>') + '</div>' +
+      (mt.length ? '<h2 class="sec">Müllabfuhr</h2><div class="card">' + mt.map(muellRow).join('') + '</div>' : '') +
+      (rep.length ? '<h2 class="sec">Offene Reparaturen <span>' + rep.length + '</span></h2><div class="stack">' + rep.slice(0, 5).map(repCard).join('') + '</div>' : '') +
+      '<h2 class="sec">Zählerstände</h2><div class="card">' + (meters ||'<span class="muted">Noch keine Zähler angelegt.</span>') + '</div>' +
       (neu.length ? '<h2 class="sec">Noch nie protokolliert <span>' + neu.length + '</span></h2><div class="card"><p class="muted">Diese Wartungen haben noch kein Datum. Trage beim nächsten Mal einfach „Erledigt“ ein (auch rückwirkend mit dem letzten bekannten Datum) – ab dann erinnert dich die App rechtzeitig.</p><p style="margin-top:10px"><a class="btn sm" href="#/haus">Zur Wartungsliste</a></p></div>' : '') +
       (blueht.length ? '<h2 class="sec">Blüht gerade</h2><div class="pills">' + blueht.map(p => '<button data-a="plant" data-id="' + p.id + '">' + esc(plantName(p)) + '</button>').join('') + '</div>' : '');
   };
 
   V.haus = () => {
+    const offen = repOffen().length;
+    const tabs = [['wartung', 'Wartung'], ['reparatur', 'Reparaturen' + (offen ? ' (' + offen + ')' : '')], ['zaehler', 'Zähler'], ['muell', 'Müll']];
+    if (!tabs.some(t => t[0] === ui.hausTab)) ui.hausTab = 'wartung';
+    const T = {
+      wartung: ['Wartung im Blick behalten', '<button class="btn primary" data-a="taskNew" data-id="haus">' + icon('plus') + 'Aufgabe</button>', hausWartung],
+      reparatur: ['Was kaputt ist und gemacht werden muss', '<button class="btn primary" data-a="repNew">' + icon('plus') + 'Reparatur</button>', hausRep],
+      zaehler: ['Ablesen, Verbrauch im Blick behalten', '<button class="btn" data-a="meterNew">' + icon('plus') + 'Zähler</button>', zaehlerBody],
+      muell: ['Abfuhrtermine und Wertstoffhöfe', '', hausMuell]
+    }[ui.hausTab];
+    return '<div class="head"><div><h1>Haus</h1><p>' + T[0] + '</p></div>' + T[1] + '</div>' +
+      '<div class="tabs">' + tabs.map(t => '<button class="' + (ui.hausTab === t[0] ? 'on' : '') + '" data-a="hausTab" data-id="' + t[0] + '">' + t[1] + '</button>').join('') + '</div>' + T[2]();
+  };
+  function hausWartung() {
     const tasks = S.tasks.filter(t => t.bereich === 'haus');
     const kats = ['Alle'].concat([...new Set(tasks.map(t => t.kat))]);
     if (!kats.includes(ui.hausKat)) ui.hausKat = 'Alle';
     const list = sorted(tasks.filter(t => ui.hausKat === 'Alle' || t.kat === ui.hausKat));
-    return '<div class="head"><div><h1>Haus & Wartung</h1><p>' + tasks.length + ' wiederkehrende Aufgaben</p></div>' +
-      '<button class="btn primary" data-a="taskNew" data-id="haus">' + icon('plus') + 'Aufgabe</button></div>' +
-      '<div class="pills">' + kats.map(k => '<button class="' + (k === ui.hausKat ? 'on' : '') + '" data-a="hausKat" data-id="' + esc(k) + '">' + esc(k) + '</button>').join('') + '</div>' +
+    return '<div class="pills">' + kats.map(k => '<button class="' + (k === ui.hausKat ? 'on' : '') + '" data-a="hausKat" data-id="' + esc(k) + '">' + esc(k) + '</button>').join('') + '</div>' +
       '<div class="stack">' + list.map(x => taskCard(x.t, x.st)).join('') + '</div>';
-  };
+  }
+  function hausRep() {
+    const offen = repOffen();
+    const fertig = S.reparaturen.filter(r => r.status === 'erledigt').sort((a, b) => (a.erledigtAm || '') < (b.erledigtAm || '') ? 1 : -1).slice(0, 10);
+    return (offen.length ? '<div class="stack">' + offen.map(repCard).join('') + '</div>'
+      : '<div class="empty">Nichts zu reparieren. Fällt dir etwas auf – tropfender Hahn, klemmende Tür –, trag es hier ein, damit es alle im Haushalt sehen.</div>') +
+      (fertig.length ? '<h2 class="sec">Zuletzt erledigt</h2><div class="stack">' + fertig.map(repCard).join('') + '</div>' : '');
+  }
+  function hausMuell() {
+    const next = muellTermine(10);
+    const kal = S.muell.map(k => '<div class="row"><span class="grow">' + esc(k.name) + '<br><span class="muted small">' + k.termine.length + ' Termine' +
+      (k.termine.length ? ' · bis ' + fmtDate(k.termine[k.termine.length - 1].d) : '') + '</span></span>' +
+      '<button class="x" data-a="muellDel" data-id="' + esc(k.id) + '" aria-label="Kalender löschen">' + icon('x') + '</button></div>').join('');
+    const infos = S.abfallinfo.map(h => '<button class="card hof" data-a="hof" data-id="' + esc(h.id) + '"><b>' + esc(h.titel) + '</b>' +
+      (h.adresse ? '<span class="muted small">' + esc(h.adresse) + '</span>' : '') +
+      (h.zeiten ? '<span class="prose">' + esc(h.zeiten) + '</span>' : '') +
+      (h.notiz ? '<span class="muted small prose">' + esc(h.notiz) + '</span>' : '') + '</button>').join('');
+    return '<h2 class="sec">Nächste Abholungen</h2>' +
+      (next.length ? '<div class="card">' + next.map(muellRow).join('') + '</div>'
+        : '<div class="empty">Noch keine Termine. Lade bei deinem Abfallbetrieb den Abfuhrkalender als Kalenderdatei (.ics) herunter und importiere ihn hier.</div>') +
+      '<div class="card" style="margin-top:12px">' + (kal ? '<div class="rows" style="margin-top:0;border-top:0">' + kal + '</div>' : '') +
+      '<p style="margin-top:' + (kal ? 12 : 0) + 'px"><button class="btn primary block" data-a="icsImport">' + icon('plus') + 'Abfuhrkalender importieren (.ics)</button></p>' +
+      '<input type="file" id="icsFile" accept=".ics,text/calendar" hidden></div>' +
+      '<h2 class="sec">Wertstoffhöfe & Infos</h2>' +
+      (infos ? '<div class="grid">' + infos + '</div>' : '<div class="empty">Hier ist Platz für Öffnungszeiten vom Wertstoffhof, Sperrmüll-Regeln oder was in welche Tonne gehört.</div>') +
+      '<p style="margin-top:12px"><button class="btn block" data-a="hofNew">' + icon('plus') + 'Info hinzufügen</button></p>';
+  }
 
   // ----- Zähler -----
   const readings = zid => S.ablesungen.filter(a => a.zaehlerId === zid).sort((a, b) => a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : 0);
-  V.zaehler = () => {
+  function zaehlerBody() {
     const cards = S.zaehler.map(z => {
       const r = readings(z.id), l = r[r.length - 1], p = r[r.length - 2];
       let delta = '';
@@ -272,19 +434,20 @@
       const chart = s12.length >= 2 ? '<div class="bars" role="img" aria-label="Verbrauch pro Tag je Ableseintervall">' +
         s12.map(s => '<div style="height:' + Math.max(3, s.v / max * 100) + '%" title="' + fmtShort(s.von) + '–' + fmtShort(s.bis) + ': ' + num(s.d, 3) + ' ' + esc(z.einheit) + ' (' + num(s.v, 2) + '/Tag)"></div>').join('') +
         '</div><div class="bars-x"><span>' + fmtShort(s12[0].bis) + '</span><span>Verbrauch pro Tag</span><span>' + fmtShort(s12[s12.length - 1].bis) + '</span></div>' : '';
+      const fl = r.filter(a => a.foto).slice(-4).reverse();
+      const fotos = fl.length ? '<h4 class="fotos-h">Fotos</h4><div class="fotos">' + fl.map(a => '<button data-a="fotoShow" data-id="' + a.id + '"><img data-foto="' + a.id + '" alt="Zählerfoto vom ' + fmtDate(a.datum) + '"><span>' + fmtShort(a.datum) + ' · ' + num(a.stand, 3) + '</span></button>').join('') + '</div>' : '';
       const hist = r.slice(-6).reverse().map(a => '<div class="row"><span class="grow">' + fmtDate(a.datum) + (a.notiz ? ' <span class="muted small">· ' + esc(a.notiz) + '</span>' : '') +
-        '</span><span class="num">' + num(a.stand, 3) + ' ' + esc(z.einheit) + '</span><button class="x" data-a="readDel" data-id="' + a.id + '" aria-label="Ablesung löschen">' + icon('x') + '</button></div>').join('');
+        '</span><span class="num">' + num(a.stand, 3) + ' ' + esc(z.einheit) + '</span>' +
+        (a.foto ? '<button class="x" data-a="fotoShow" data-id="' + a.id + '" aria-label="Foto ansehen">' + icon('foto') + '</button>' : '') + '<button class="x" data-a="readDel" data-id="' + a.id + '" aria-label="Ablesung löschen">' + icon('x') + '</button></div>').join('');
       return '<div class="card"><div class="meter-top"><div><h3>' + esc(z.name) + '</h3><span class="muted small">' + (z.nummer ? 'Nr. ' + esc(z.nummer) : 'Zählernummer nicht hinterlegt') + '</span></div>' +
         '<button class="x" data-a="meterEdit" data-id="' + z.id + '" aria-label="Zähler bearbeiten">' + icon('edit') + '</button></div>' +
         '<div class="meter-val">' + (l ? num(l.stand, 3) : '–') + ' <small>' + esc(z.einheit) + '</small></div>' +
         '<p class="muted small">' + (l ? 'Stand vom ' + fmtDate(l.datum) : 'Noch keine Ablesung') + '</p>' + delta + chart +
         '<p style="margin-top:14px"><button class="btn primary block" data-a="readAdd" data-id="' + z.id + '">' + icon('plus') + 'Zählerstand eintragen</button></p>' +
-        (hist ? '<div class="rows">' + hist + '</div>' : '') + '</div>';
+        fotos + (hist ? '<div class="rows">' + hist + '</div>' : '') + '</div>';
     }).join('');
-    return '<div class="head"><div><h1>Zählerstände</h1><p>Ablesen, Verbrauch im Blick behalten</p></div>' +
-      '<button class="btn" data-a="meterNew">' + icon('plus') + 'Zähler</button></div>' +
-      (cards ? '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">' + cards + '</div>' : '<div class="empty">Noch keine Zähler angelegt.</div>');
-  };
+    return cards ? '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">' + cards + '</div>' : '<div class="empty">Noch keine Zähler angelegt.</div>';
+  }
 
   // ----- Garten -----
   V.garten = () => {
@@ -461,7 +624,8 @@
     return '<div class="head"><div><h1>Mehr</h1><p>Einstellungen und Datensicherung</p></div></div>' +
       '<div class="card"><form class="f" data-f="settings"><label>Dein Name (für die Begrüßung und das Protokoll)<input name="name" value="' + esc(S.settings.name) + '" autocomplete="given-name"></label>' +
       '<div class="acts"><button class="btn primary">Speichern</button></div></form></div>' +
-      '<h2 class="sec">Datensicherung</h2><div class="card"><p class="muted">Alle Daten liegen nur auf diesem Gerät im Browser (' + kb + ' kB, ' + S.log.length + ' Protokolleinträge). Mit einer Sicherungsdatei kannst du sie aufbewahren oder auf ein anderes Gerät übertragen.</p>' +
+      syncCard() +
+      '<h2 class="sec">Datensicherung</h2><div class="card"><p class="muted">Auf diesem Gerät liegen ' + kb + ' kB Daten und ' + S.log.length + ' Protokolleinträge. Mit einer Sicherungsdatei kannst du sie zusätzlich aufbewahren. Zählerfotos sind nicht in der Datei enthalten.</p>' +
       '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="export">Sicherung herunterladen</button><button class="btn" data-a="import">Sicherung einspielen</button></p>' +
       '<input type="file" id="importFile" accept="application/json,.json" hidden></div>' +
       '<h2 class="sec">Protokoll</h2><div class="card">' + (S.log.length ? '<div class="rows" style="margin-top:0;border-top:0">' +
@@ -470,10 +634,54 @@
       '<h2 class="sec">Zurücksetzen</h2><div class="card"><p class="muted">Löscht alle Einträge und stellt die Startdaten wieder her.</p><p style="margin-top:12px"><button class="btn danger" data-a="reset">Alles zurücksetzen</button></p></div>';
   };
 
+  // ----- Gemeinsam nutzen (Abgleich im Haushalt) -----
+  const codeText = c => (c.match(/.{1,5}/g) || []).join('-');
+  function syncCard() {
+    const y = window.HMSync;
+    if (!y || y.status === 'unconfigured') return '';
+    const stTxt = { connecting: 'Verbinde …', live: 'Verbunden ✓', error: 'Gerade keine Verbindung – Änderungen werden beim nächsten Mal abgeglichen', ready: 'Nicht verbunden', off: 'Nicht verbunden' }[y.status] || '';
+    if (y.code) return '<h2 class="sec">Gemeinsam nutzen</h2><div class="card"><p><span class="chip ' + (y.status === 'live' ? 'green' : '') + '">' + stTxt + '</span></p>' +
+      '<p class="muted" style="margin-top:10px">Dieses Gerät gehört zu einem Haushalt. Alle Geräte mit diesem Code sehen dieselben Aufgaben, Zählerstände, Reparaturen, Pflanzen und Projekte.</p>' +
+      '<p class="code">' + esc(codeText(y.code)) + '</p>' +
+      '<p class="muted small">Der Code ist wie ein Schlüssel: Wer ihn kennt, kann eure Daten lesen und ändern. Gib ihn nur im Haushalt weiter.</p>' +
+      '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" data-a="syncShare">Einladung teilen</button><button class="btn" data-a="syncLeave">Verbindung trennen</button></p></div>';
+    return '<h2 class="sec">Gemeinsam nutzen</h2><div class="card"><p class="muted">Verbinde mehrere Handys oder den Computer zu einem Haushalt. Dann gleichen sich alle Einträge automatisch ab. Für einen zweiten Haushalt (z. B. die Eltern) erstellt ihr dort einen eigenen Code.</p>' +
+      '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" data-a="syncCreate">Haushalt erstellen</button><button class="btn" data-a="syncJoin">Mit Code verbinden</button></p></div>';
+  }
+  // Vor dem Verbinden: Fotos und Luftbild dieses Geräts zum Hochladen vormerken.
+  function prepSync() {
+    const y = window.HMSync;
+    if (planImg && !planMeta()) { const t = Date.now(); S.meta.push({ id: 'plan', t }); lsSet(KEY_IMGT, String(t)); saveLocal(); }
+    if (planImg) y.queueBlob('plan');
+    S.ablesungen.forEach(a => { if (a.foto) y.queueBlob(a.id); });
+  }
+  function joinCode(raw) {
+    const code = String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, ''), y = window.HMSync;
+    if (!y) return;
+    if (code.length < 15) { toast('Der Code ist zu kurz – er hat 15 Zeichen', true); return; }
+    if (y.code === code) { toast('Dieses Gerät ist schon mit dem Haushalt verbunden'); return; }
+    if (!confirm('Dieses Gerät mit dem Haushalt verbinden?\n\nDie Einträge hier werden mit denen des Haushalts zusammengeführt. Wo beide etwas anderes haben, gilt der Stand des Haushalts.')) return;
+    prepSync(); y.join(code); closeSheet();
+  }
+  function checkJoinLink() {
+    const m = location.hash.match(/^#haushalt=([a-z0-9-]{15,60})$/i);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + location.search + '#/mehr');
+    render();
+    setTimeout(() => joinCode(m[1]), 50);
+  }
+  // Fotos nachladen, sobald die Ansicht steht.
+  function hydrateFotos() {
+    document.querySelectorAll('img[data-foto]:not([src])').forEach(el => {
+      blobs.get(el.dataset.foto).then(v => { if (v) el.src = v; else el.closest('button, p').classList.add('fehlt'); }).catch(() => {});
+    });
+  }
+
   // ---------- Navigation / Rendern ----------
-  const NAV = [['heute', 'Heute'], ['haus', 'Haus'], ['zaehler', 'Zähler'], ['garten', 'Garten'], ['projekte', 'Projekte'], ['mehr', 'Mehr']];
+  const NAV = [['heute', 'Heute'], ['haus', 'Haus'], ['garten', 'Garten'], ['projekte', 'Projekte'], ['mehr', 'Mehr']];
   function route() {
     const p = location.hash.replace(/^#\/?/, '').split('/');
+    if (p[0] === 'zaehler') { p[0] = 'haus'; ui.hausTab = 'zaehler'; } // frühere Adresse
     let arg = null;
     try { arg = p[1] ? decodeURIComponent(p[1]) : null; } catch (e) { /* kaputte Adresse */ }
     return { name: V[p[0]] ? p[0] : 'heute', arg };
@@ -496,6 +704,7 @@
     $('#view').innerHTML = html;
     window.scrollTo(0, keepScroll ? y : 0);
     planFilter();
+    hydrateFotos();
   }
   // Wichtige Meldungen (z. B. Speicherfehler) bleiben stehen und werden nicht von Erfolgsmeldungen überschrieben.
   function toast(msg, wichtig) {
@@ -520,6 +729,7 @@
     if (f.type === 'monate') return '<label>' + esc(f.label) + '</label><div class="mchips">' + MON.map((n, i) =>
       '<label><input type="checkbox" name="' + f.name + '" value="' + (i + 1) + '"' + ((v || []).includes(i + 1) ? ' checked' : '') + '><span>' + n + '</span></label>').join('') + '</div>';
     if (f.type === 'select') return '<label>' + esc(f.label) + '<select name="' + f.name + '">' + f.options.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === v ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
+    if (f.type === 'foto') return '<label>' + esc(f.label) + '<input type="file" name="' + f.name + '" accept="image/*"></label>';
     if (f.type === 'textarea') return '<label>' + esc(f.label) + '<textarea name="' + f.name + '"' + req + '>' + esc(v) + '</textarea></label>';
     if (f.type === 'dec') return '<label>' + esc(f.label) + '<input name="' + f.name + '" inputmode="decimal" value="' + esc(v === '' ? '' : String(v).replace('.', ',')) + '"' + req + ' placeholder="' + esc(f.ph || '') + '"></label>';
     return '<label>' + esc(f.label) + '<input type="' + (f.type || 'text') + '" name="' + f.name + '" value="' + esc(v) + '"' + req + (f.list ? ' list="dl-' + f.name + '"' : '') + ' placeholder="' + esc(f.ph || '') + '">' +
@@ -528,7 +738,7 @@
   function formSheet(title, name, fields, opts) {
     opts = opts || {};
     openSheet(title, '<form class="f" data-f="' + name + '">' + fields.map(f => Array.isArray(f) ? '<div class="two">' + f.map(field).join('') + '</div>' : field(f)).join('') +
-      '<div class="acts">' + (opts.del ? '<button type="button" class="btn danger" data-a="' + opts.del + '">Löschen</button>' : '') + '<button class="btn primary">' + (opts.ok || 'Speichern') + '</button></div></form>');
+      '<div class="acts">' + (opts.del ? '<button type="button" class="btn danger" data-a="' + opts.del + '">Löschen</button>' : '') + (opts.extra || '') + '<button class="btn primary">' + (opts.ok || 'Speichern') + '</button></div></form>');
   }
 
   // ----- Aufgaben-Detail -----
@@ -620,7 +830,7 @@
     planShow: () => { ui.planShow = !ui.planShow; render(true); },
     planEdit: () => { ui.planEdit = !ui.planEdit; render(true); },
     planImg: () => $('#planFile').click(),
-    planImgReset: () => { setPlanImg(null); render(true); },
+    planImgReset: () => { userPlanImg(null); render(true); },
     plant: el => plantSheet(el.dataset.id),
     plantNew: () => plantForm(null),
     plantEdit: () => plantForm(S.pflanzen.find(p => p.id === ui.ctx.plantId)),
@@ -634,14 +844,52 @@
       formSheet(z.name + ' ablesen', 'reading', [
         { name: 'stand', label: 'Zählerstand in ' + z.einheit + (l ? ' (zuletzt ' + num(l.stand, 3) + ')' : ''), type: 'dec', required: true },
         { name: 'datum', label: 'Datum', type: 'date', value: iso(today()), required: true },
-        { name: 'notiz', label: 'Notiz (optional)' }
+        { name: 'notiz', label: 'Notiz (optional)' },
+        { name: 'foto', label: 'Foto vom Zähler (optional)', type: 'foto' }
       ], { ok: 'Eintragen' });
       const inp = sheet.querySelector('[name=stand]'); if (inp) inp.focus();
     },
-    readDel: el => { if (!confirm('Ablesung löschen?')) return; S.ablesungen = S.ablesungen.filter(a => a.id !== el.dataset.id); save(); render(true); },
+    readDel: el => {
+      if (!confirm('Ablesung löschen?')) return;
+      const a = S.ablesungen.find(x => x.id === el.dataset.id);
+      if (a && a.foto) dropFoto(a.id);
+      S.ablesungen = S.ablesungen.filter(x => x.id !== el.dataset.id); save(); render(true);
+    },
+    fotoShow: el => {
+      const a = S.ablesungen.find(x => x.id === el.dataset.id); if (!a) return;
+      const z = S.zaehler.find(x => x.id === a.zaehlerId);
+      openSheet('Zählerfoto', '<p class="muted">' + esc(z ? z.name : 'Zähler') + ' · ' + fmtDate(a.datum) + ' · Stand ' + num(a.stand, 3) + ' ' + esc(z ? z.einheit : '') + (a.notiz ? ' · ' + esc(a.notiz) : '') + '</p>' +
+        '<p class="foto-gross"><img data-foto="' + a.id + '" alt="Zählerfoto vom ' + fmtDate(a.datum) + '"></p>');
+      hydrateFotos();
+    },
+    hausTab: el => { ui.hausTab = el.dataset.id; render(true); },
+    rep: el => repForm(S.reparaturen.find(r => r.id === el.dataset.id)),
+    repNew: () => repForm(null),
+    repDel: () => { if (!confirm('Reparatur löschen?')) return; S.reparaturen = S.reparaturen.filter(r => r.id !== ui.ctx.repId); done('Gelöscht'); },
+    repDone: () => {
+      const r = S.reparaturen.find(x => x.id === ui.ctx.repId); if (!r) return;
+      r.status = 'erledigt'; r.erledigtAm = iso(today()); done('Erledigt ✓');
+    },
+    icsImport: () => $('#icsFile').click(),
+    muellDel: el => { if (!confirm('Diesen Abfuhrkalender mit allen Terminen entfernen?')) return; S.muell = S.muell.filter(k => k.id !== el.dataset.id); save(); render(true); },
+    hof: el => hofForm(S.abfallinfo.find(h => h.id === el.dataset.id)),
+    hofNew: () => hofForm(null),
+    hofDel: () => { if (!confirm('Diese Info löschen?')) return; S.abfallinfo = S.abfallinfo.filter(h => h.id !== ui.ctx.hofId); done('Gelöscht'); },
+    syncCreate: () => { const y = window.HMSync; if (!y) return; prepSync(); y.create(); },
+    syncJoin: () => formSheet('Mit Code verbinden', 'join', [{ name: 'code', label: 'Haushalts-Code (15 Zeichen, steht auf dem anderen Gerät unter „Mehr“)', required: true, ph: 'abcde-fghij-klmno' }], { ok: 'Verbinden' }),
+    syncLeave: () => {
+      if (!confirm('Verbindung zum Haushalt trennen?\n\nDie Daten bleiben auf diesem Gerät, werden aber nicht mehr abgeglichen.')) return;
+      window.HMSync.leave(); toast('Verbindung getrennt');
+    },
+    syncShare: () => {
+      const y = window.HMSync, url = y.link(), text = 'Hausmeister-App: Öffne diesen Link, um unserem Haushalt beizutreten. Code: ' + codeText(y.code);
+      if (navigator.share) navigator.share({ title: 'Hausmeister', text, url }).catch(() => {});
+      else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('Einladungslink kopiert'), () => toast('Kopieren nicht möglich – bitte den Code abtippen', true));
+      else toast('Bitte den Code abtippen', true);
+    },
     meterNew: () => { ui.ctx = { meterId: null }; meterForm(null); },
     meterEdit: el => { ui.ctx = { meterId: el.dataset.id }; meterForm(S.zaehler.find(z => z.id === el.dataset.id)); },
-    meterDel: () => { if (!confirm('Zähler samt allen Ablesungen löschen?')) return; S.zaehler = S.zaehler.filter(z => z.id !== ui.ctx.meterId); S.ablesungen = S.ablesungen.filter(a => a.zaehlerId !== ui.ctx.meterId); done('Zähler gelöscht'); },
+    meterDel: () => { if (!confirm('Zähler samt allen Ablesungen löschen?')) return; S.ablesungen.forEach(a => { if (a.zaehlerId === ui.ctx.meterId && a.foto) dropFoto(a.id); }); S.zaehler = S.zaehler.filter(z => z.id !== ui.ctx.meterId); S.ablesungen = S.ablesungen.filter(a => a.zaehlerId !== ui.ctx.meterId); done('Zähler gelöscht'); },
     projNew: () => { ui.ctx = { projId: null }; projForm(null); },
     projEdit: el => { ui.ctx = { projId: el.dataset.id }; projForm(S.projekte.find(p => p.id === el.dataset.id)); },
     projDel: () => { if (!confirm('Projekt löschen?')) return; S.projekte = S.projekte.filter(p => p.id !== ui.ctx.projId); save(); closeSheet(); location.hash = '#/projekte'; toast('Projekt gelöscht'); },
@@ -658,9 +906,36 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     },
     import: () => $('#importFile').click(),
-    reset: () => { if (!confirm('Wirklich ALLE Einträge löschen und die Startdaten wiederherstellen?')) return; S = window.SEED(); setPlanImg(null); save(); render(); toast('Zurückgesetzt'); }
+    reset: () => {
+      const y = window.HMSync, verbunden = y && y.code;
+      if (!confirm('Wirklich ALLE Einträge auf diesem Gerät löschen und die Startdaten wiederherstellen?' + (verbunden ? '\n\nDie Verbindung zum Haushalt wird dabei getrennt; die Daten der anderen Geräte bleiben erhalten.' : ''))) return;
+      if (verbunden) y.leave();
+      S = norm(window.SEED()); setPlanImg(null); lsSet(KEY_IMGT, ''); saveLocal(); render(); toast('Zurückgesetzt');
+    }
   };
   function done(msg) { save(); closeSheet(); render(true); if (msg) toast(msg); }
+  function dropFoto(id) { blobs.del(id); if (window.HMSync) window.HMSync.delBlob(id); }
+  function repForm(r) {
+    ui.ctx = { repId: r ? r.id : null };
+    const orte = [...new Set(S.reparaturen.map(x => x.ort).filter(Boolean))];
+    formSheet(r ? 'Reparatur' : 'Neue Reparatur', 'rep', [
+      { name: 'titel', label: 'Was ist zu tun?', value: r && r.titel, required: true, ph: 'z. B. Wasserhahn im Bad tropft' },
+      [{ name: 'ort', label: 'Wo?', value: r && r.ort, list: orte, ph: 'z. B. Bad oben' },
+       { name: 'prio', label: 'Dringlichkeit', type: 'select', value: r ? r.prio : 'normal', options: Object.keys(PRIO).map(k => [k, PRIO[k]]) }],
+      { name: 'notiz', label: 'Notiz (Material, Maße, wer kümmert sich)', type: 'textarea', value: r && r.notiz }
+    ].concat(r && r.status === 'erledigt' ? [{ name: 'status', label: 'Status', type: 'select', value: 'erledigt', options: [['erledigt', 'Erledigt'], ['offen', 'Wieder offen']] }] : []),
+    { del: r ? 'repDel' : null, extra: r && r.status !== 'erledigt' ? '<button type="button" class="btn" data-a="repDone">' + icon('check') + 'Erledigt</button>' : '' });
+  }
+  function hofForm(h) {
+    ui.ctx = { hofId: h ? h.id : null };
+    formSheet(h ? 'Info bearbeiten' : 'Neue Info', 'hof', [
+      { name: 'titel', label: 'Bezeichnung', value: h && h.titel, required: true, ph: 'z. B. Wertstoffhof Musterstadt' },
+      { name: 'adresse', label: 'Adresse', value: h && h.adresse },
+      { name: 'zeiten', label: 'Öffnungszeiten', type: 'textarea', value: h && h.zeiten },
+      { name: 'link', label: 'Internetseite', type: 'url', value: h && h.link, ph: 'https://…' },
+      { name: 'notiz', label: 'Notiz (was wird angenommen, Gebühren …)', type: 'textarea', value: h && h.notiz }
+    ], { del: h ? 'hofDel' : null, extra: h && safeUrl(h.link || '') ? '<a class="btn" href="' + esc(h.link) + '" target="_blank" rel="noopener noreferrer">Seite öffnen</a>' : '' });
+  }
   function meterForm(z) {
     formSheet(z ? 'Zähler bearbeiten' : 'Neuer Zähler', 'meter', [
       { name: 'name', label: 'Bezeichnung', value: z && z.name, required: true, ph: 'z. B. Gartenwasser, PV-Einspeisung' },
@@ -721,9 +996,30 @@
       const datum = fd.get('datum'), r = readings(ui.ctx.meterId);
       const before = r.filter(a => a.datum <= datum).pop();
       if (before && stand < before.stand && !confirm('Der Stand ist niedriger als am ' + fmtDate(before.datum) + ' (' + num(before.stand, 3) + '). Trotzdem eintragen (z. B. nach Zählerwechsel)?')) return;
-      S.ablesungen.push({ id: uid(), zaehlerId: ui.ctx.meterId, datum, stand, notiz: fd.get('notiz').trim() });
-      done('Zählerstand eingetragen ✓');
+      const a = { id: uid(), zaehlerId: ui.ctx.meterId, datum, stand, notiz: fd.get('notiz').trim() };
+      const file = fd.get('foto'), fertig = () => { S.ablesungen.push(a); done('Zählerstand eingetragen ✓'); };
+      if (!file || !file.size) { fertig(); return; }
+      scaleImage(file, 1280, 0.7).then(data => blobs.put(a.id, data)).then(() => {
+        a.foto = 1; fertig();
+        if (window.HMSync) window.HMSync.queueBlob(a.id);
+      }).catch(err => { toast(err && err.message ? imgError(err) + ' – der Stand wurde ohne Foto eingetragen' : 'Das Foto konnte nicht gespeichert werden – der Stand wurde ohne Foto eingetragen', true); fertig(); });
     },
+    rep: fd => {
+      let r = S.reparaturen.find(x => x.id === ui.ctx.repId);
+      if (!r) { r = { id: uid(), status: 'offen', erstellt: iso(today()), wer: S.settings.name }; S.reparaturen.push(r); }
+      Object.assign(r, { titel: fd.get('titel').trim(), ort: fd.get('ort').trim(), prio: fd.get('prio'), notiz: fd.get('notiz').trim() });
+      if (fd.get('status') === 'offen') { r.status = 'offen'; delete r.erledigtAm; }
+      done('Gespeichert');
+    },
+    hof: fd => {
+      const link = fd.get('link').trim();
+      if (link && !safeUrl(link)) { toast('Die Internetseite muss mit http:// oder https:// beginnen'); return; }
+      let h = S.abfallinfo.find(x => x.id === ui.ctx.hofId);
+      if (!h) { h = { id: uid() }; S.abfallinfo.push(h); }
+      Object.assign(h, { titel: fd.get('titel').trim(), adresse: fd.get('adresse').trim(), zeiten: fd.get('zeiten').trim(), link, notiz: fd.get('notiz').trim() });
+      done('Gespeichert');
+    },
+    join: fd => joinCode(fd.get('code')),
     meter: fd => {
       let z = S.zaehler.find(x => x.id === ui.ctx.meterId);
       if (!z) { z = { id: uid() }; S.zaehler.push(z); }
@@ -771,7 +1067,8 @@
         try {
           const d = JSON.parse(rd.result);
           if (!d || !d.v || !Array.isArray(d.tasks) || !Array.isArray(d.pflanzen)) throw new Error('Format');
-          if (!confirm('Die aktuellen Daten auf diesem Gerät werden durch die Sicherung ersetzt. Fortfahren?')) return;
+          if (!confirm('Die aktuellen Daten auf diesem Gerät werden durch die Sicherung ersetzt.' + (window.HMSync && window.HMSync.code ? ' Das gilt dann auch für alle anderen Geräte im Haushalt.' : '') + ' Fortfahren?')) return;
+          d.settings = S.settings;
           const img = d.plan && typeof d.plan.img === 'string' && d.plan.img.startsWith('data:image/') ? d.plan.img : null;
           delete d.plan;
           S = norm(d);
@@ -784,30 +1081,37 @@
       rd.readAsText(el.files[0]);
     }
   });
+  // Abfuhrkalender (.ics) einlesen
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'icsFile' || !e.target.files[0]) return;
+    const file = e.target.files[0], rd = new FileReader();
+    e.target.value = '';
+    rd.onload = () => {
+      const k = parseIcs(rd.result);
+      if (!k.termine.length) { toast(k.rrule ? 'Diese Datei enthält nur Serientermine – bitte beim Abfallbetrieb die Datei mit Einzelterminen laden' : 'In dieser Datei wurden keine Termine gefunden', true); return; }
+      const grenze = iso(addDays(today(), -60));
+      const termine = k.termine.filter(t => t.d >= grenze);
+      if (!termine.length) { toast('Alle Termine in dieser Datei liegen in der Vergangenheit', true); return; }
+      const name = (k.name || file.name.replace(/\.[^.]+$/, '') || 'Abfuhrkalender').slice(0, 60);
+      const alt = S.muell.find(x => x.name === name);
+      if (alt) alt.termine = termine; else S.muell.push({ id: uid(), name, termine });
+      save(); render(true);
+      toast(termine.length + ' Termine ' + (alt ? 'aktualisiert' : 'importiert') + (k.rrule ? ' – Serientermine wurden übersprungen' : ''), !!k.rrule);
+    };
+    rd.onerror = () => toast('Die Datei konnte nicht gelesen werden', true);
+    rd.readAsText(file);
+  });
   // Grundstücksplan: Suche, eigenes Luftbild, Punkte verschieben
   document.addEventListener('input', e => { if (e.target.id === 'planSearch') { ui.planQ = e.target.value; planFilter(); } });
   document.addEventListener('change', e => {
     if (e.target.id !== 'planFile' || !e.target.files[0]) return;
-    // Über eine Objekt-Adresse laden (keine Kopie als Text im Speicher) und Riesenfotos vor dem Entpacken ablehnen.
-    const url = URL.createObjectURL(e.target.files[0]), im = new Image();
+    const file = e.target.files[0];
     e.target.value = '';
-    im.onload = () => {
-      if (!im.width || !im.height || im.width * im.height > 40e6) {
-        URL.revokeObjectURL(url);
-        toast('Das Bild ist zu groß (über 40 Megapixel). Bitte einen Bildschirmausschnitt oder ein kleineres Foto wählen.', true);
-        return;
-      }
-      const k = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement('canvas');
-      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      const data = c.toDataURL('image/jpeg', 0.8), old = planImg;
-      c.width = c.height = 0;
-      if (setPlanImg(data)) { render(true); toast('Luftbild übernommen – Positionen bitte prüfen'); }
+    scaleImage(file, 1600, 0.8).then(data => {
+      const old = planImg;
+      if (userPlanImg(data)) { render(true); toast('Luftbild übernommen – Positionen bitte prüfen'); }
       else { setPlanImg(old); toast('Das Luftbild passt nicht in den Speicher des Geräts – es wurde nicht übernommen.', true); }
-    };
-    im.onerror = () => { URL.revokeObjectURL(url); toast('Das Bild konnte nicht gelesen werden'); };
-    im.src = url;
+    }).catch(err => toast(imgError(err), true));
   });
   let drag = null;
   document.addEventListener('pointerdown', e => {
@@ -834,8 +1138,24 @@
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
 
-  window.addEventListener('hashchange', () => { closeSheet(); render(); });
+  window.addEventListener('hashchange', () => { if (/^#haushalt=/i.test(location.hash)) { checkJoinLink(); return; } closeSheet(); render(); });
+
+  // Schnittstelle für den Abgleich (js/sync.js)
+  window.HM = {
+    colls: COLLS,
+    get: () => S,
+    set(next) { next.settings = S.settings; next.v = S.v; S = norm(next); saveLocal(); syncPlanImg(); render(true); },
+    status() { if (route().name === 'mehr' && !(document.activeElement && document.activeElement.form)) render(true); },
+    toast,
+    // Daten für das Hochladen: Luftbild nur, wenn es von diesem Gerät stammt bzw. dem Haushaltsstand entspricht
+    async blobData(id) {
+      if (id !== 'plan') return blobs.local(id);
+      const m = planMeta();
+      return planImg && m && String(m.t) === (lsGet(KEY_IMGT) || '') ? planImg : null;
+    }
+  };
 
   render();
+  window.addEventListener('load', checkJoinLink);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

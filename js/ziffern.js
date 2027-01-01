@@ -3,7 +3,9 @@
 // Das Ergebnis ist nur ein Vorschlag: Der Mensch prüft ihn vor dem Speichern.
 (function () {
   'use strict';
-  const ZIFFERN_MIX = window.ZMIX || [0.5, 0.5];
+  const ZIFFERN_MIX = [0.5, 0.5];
+  // TT.MM.JJJJ: Digitale Wasserzähler zeigen abwechselnd Stand und Datum (eine schmale 1 am Anfang fehlt manchmal)
+  const DATUM = /^[0-3]?\d(0[1-9]|1[0-2])20[1-6]\d$/;
   const SEG = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
   // Gedruckte Ziffern als Striche in einem Feld von 60 x 100 (die 9 ist eine gedrehte 6)
   const ROLLE = ['M30 7C12 7 7 28 7 50S12 93 30 93S53 72 53 50S48 7 30 7Z', 'M14 26L34 8L34 99', 'M8 30C8 14 18 7 30 7C44 7 52 17 52 28C52 45 38 55 8 93L54 93',
@@ -62,11 +64,11 @@
     return { S, nx, ny, w: M.w };
   }
   // Gleichmäßig verteilte Stellen suchen, die den Rahmen ausfüllen
-  function reihe(K, B, h, hell, fest) {
+  function reihe(K, B, h, hell, fest, weit) {
     const { S, nx, ny, w } = K, sg = hell ? 1 : -1, best = new Float32Array(nx), [von, bis] = Array.isArray(fest) ? fest : fest ? [fest, fest] : [4, 9]; let top = null;
     for (let y = 0; y < ny; y++) {
       for (let x = 0; x < nx; x++) { let b = -1; for (let d = 0; d < 10; d++) { const v = sg * S[(y * nx + x) * 10 + d]; if (v > b) b = v; } best[x] = b; }
-      for (let N = von; N <= bis; N++) for (let p = Math.max(h * 0.5, B.W * 0.74 / N); p <= Math.min(h * 1.7, (B.W - w) / (N - 1)); p += 0.5) {
+      for (let N = von; N <= bis; N++) for (let p = Math.max(h * 0.5, B.W * 0.74 / N); p <= Math.min(h * weit, /* sonst wird jede zweite Ziffer übersprungen */ (B.W - w) / (N - 1)); p += 0.5) {
         for (let x0 = 0; x0 + (N - 1) * p < nx && x0 < p * 0.75; x0++) {
           const rest = B.W - (x0 + (N - 1) * p + w); if (rest > p * 0.75) continue;
           let s = 0, min = 1; const X = [];
@@ -85,7 +87,7 @@
   }
   const versuch = (bild, art, h, f, dreh, neig, fest) => {
     const B = gerade(bild, h, f, dreh, neig), M = bauen(art, h), K = karten(B, M); if (!K) return [];
-    return (art === 'seg' ? [false, true] : [false, true]).map(hell => { const r = reihe(K, B, h, hell, fest); return r && Object.assign(r, { art, f, dreh, neig }); }).filter(Boolean);
+    return (art === 'seg' ? [false, true] : [false, true]).map(hell => { const r = reihe(K, B, h, hell, fest, art === 'seg' ? 1.05 : 1.7); return r && Object.assign(r, { art, f, dreh, neig }); }).filter(Boolean);
   };
   // Jede gefundene Stelle einzeln und genauer vergleichen: kleine Verschiebungen, Größen und Breiten ausprobieren
   function genau(bild, r, h0) {
@@ -134,12 +136,13 @@
     // Mehrere Lesungen stimmen gemeinsam ab: je Stellenzahl die Werte der besten Ausrichtungen mitteln
     const gruppen = {};
     for (const r of fein) { const g = gruppen[r.N + (r.hell ? 'h' : 'd')] || (gruppen[r.N + (r.hell ? 'h' : 'd')] = []); if (g.length < 7) g.push(r); }
-    const kand = Object.values(gruppen).sort((a, b) => b[0].wert - a[0].wert).slice(0, 3); let best = null;
+    const kand = Object.values(gruppen).sort((a, b) => b[0].wert - a[0].wert).slice(0, 3); let best = null, datum = false;
     for (const g of kand) {
       const N = g[0].N, sum = Array.from({ length: N }, () => new Array(10).fill(0));
       for (const r of g) { const zg = genau(bild, r, 20); for (let i = 0; i < N; i++) { r.Z[i].forEach(([d, v]) => sum[i][d] += v * ZIFFERN_MIX[0]); zg[i].forEach(([d, v]) => sum[i][d] += v * ZIFFERN_MIX[1]); } }
       const Z = sum.map(s => s.map((v, d) => [d, v / g.length]).sort((a, b) => b[1] - a[1]));
       // Zahlen aus den je drei besten Ziffern bilden; was zum letzten Stand passt, bekommt einen Vorteil
+      if (g[0].art === 'seg' && g[0].wert > kand[0][0].wert - 0.08 && DATUM.test(Z.map(z => z[0][0]).join(''))) datum = true;
       let L = [['', 0]];
       Z.forEach((z, i) => { const n = []; for (const [tx, s] of L) for (let j = 0; j < 3; j++) n.push([tx + z[j][0], s + z[j][1]]); L = n.sort((a, b) => b[1] - a[1]).slice(0, 1500); });
       for (const [tx, s] of L) {
@@ -150,6 +153,6 @@
     }
     if (!best || best.r.wert < 0.5) return null;
     const stellen2 = best.Z.map((z, i) => { const d = +best.tx[i], v = z.find(x => x[0] === d)[1]; return { ziffer: d, wert: v, abstand: v - Math.max(...z.filter(x => x[0] !== d).map(x => x[1])) }; });
-    return { text: best.tx, wert: best.k.wert, k: best.k.k, stellen: stellen2, passt: best.passt, guete: best.r.wert, art: best.r.art, hell: best.r.hell, f: best.r.f, dreh: best.r.dreh, neig: best.r.neig };
+    return { text: best.tx, wert: best.k.wert, k: best.k.k, stellen: stellen2, passt: best.passt, datum, guete: best.r.wert, art: best.r.art, hell: best.r.hell, f: best.r.f, dreh: best.r.dreh, neig: best.r.neig };
   };
 })();

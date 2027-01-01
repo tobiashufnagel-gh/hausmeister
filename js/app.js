@@ -40,7 +40,7 @@
   const icon = n => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
 
   // ---------- Speicher ----------
-  const VERSION = '20270101-2122'; // setzt upload-vorbereiten.ps1
+  const VERSION = '20270101-2132'; // setzt upload-vorbereiten.ps1
   const KEY = 'hausmeister.v1', KEY_IMG = 'hausmeister.plan', KEY_IMGT = 'hausmeister.planT';
   // Diese Listen werden im Haushalt abgeglichen (Eintrag für Eintrag). Der Name in den Einstellungen bleibt pro Gerät.
   const COLLS = ['tasks', 'log', 'zaehler', 'ablesungen', 'pflanzen', 'projekte', 'reparaturen', 'muell', 'abfallinfo', 'geraete', 'notfall', 'meta'];
@@ -87,6 +87,7 @@
       p.pflege = objs(p.pflege);
       p.pflege.forEach(c => { c.monate = months(c.monate); c.titel = String(c.titel || ''); });
       if (p.pos && !(isNum(p.pos.x) && isNum(p.pos.y))) delete p.pos;
+      if (p.pos2) p.pos2 = (Array.isArray(p.pos2) ? p.pos2 : []).slice(0, 500).map(ortOk); // Punkt 2, 3 … auf dem Plan, null = noch nicht gesetzt
       if (p.fotos) p.fotos = objs(p.fotos).filter(x => x.id).map(x => ({ id: String(x.id), d: isDate(x.d) ? x.d : '' }));
     });
     d.projekte.forEach(p => {
@@ -795,6 +796,7 @@
     }
     return line[0];
   }
+  function ortOk(o) { return o && isNum(o.x) && isNum(o.y) ? { x: Math.min(100, Math.max(0, o.x)), y: Math.min(100, Math.max(0, o.y)) } : null; } // Funktion, weil schon load() sie braucht
   function planPositions() {
     const list = S.pflanzen.filter(p => p.status === 'gepflanzt');
     const groups = {};
@@ -805,14 +807,28 @@
     const out = [];
     Object.keys(groups).forEach(z => {
       const g = groups[z], line = z === '-1' ? [[8, 95], [92, 95]] : ZONES[z][1];
-      g.forEach((p, i) => { const xy = p.pos && isNum(p.pos.x) && isNum(p.pos.y) ? [p.pos.x, p.pos.y] : along(line, (i + 0.5) / g.length); out.push({ p, x: xy[0], y: xy[1] }); });
+      g.forEach((p, i) => { const xy = p.pos && isNum(p.pos.x) && isNum(p.pos.y) ? [p.pos.x, p.pos.y] : along(line, (i + 0.5) / g.length); out.push({ p, i: 0, x: xy[0], y: xy[1] }); for (let k = 1; k < punkte(p); k++) {
+        const o = (p.pos2 || [])[k - 1], r = 3.2 * Math.sqrt(k), w = k * 2.4; // noch nicht gesetzt: dicht neben dem ersten Punkt
+        out.push({ p, i: k, x: o ? o.x : Math.max(1, Math.min(99, xy[0] + r * Math.cos(w))), y: o ? o.y : Math.max(1, Math.min(99, xy[1] + r * Math.sin(w))) });
+      } });
     });
     return out;
+  }
+  // So viele Punkte wie Pflanzen: Die Anzahl bestimmt, wie oft ein Eintrag auf dem Plan liegt
+  const punkte = p => Math.max(1, Math.min(200, Math.round(p.anzahl) || 1));
+  const punktOffen = p => { for (let i = 0; i < punkte(p); i++) if (!(i ? (p.pos2 || [])[i - 1] : p.pos)) return i; return -1; };
+  // Text und Knöpfe der Leiste „Positionen anpassen“; ui.planIdx = Nummer des gewählten Punkts
+  function planLeiste() {
+    const p = ui.planEdit && ui.planSel && S.pflanzen.find(x => x.id === ui.planSel), n = p ? punkte(p) : 0;
+    return {
+      tipp: !p ? 'Punkt antippen oder Pflanze aus der Liste wählen.' : (n > 1 ? 'Punkt ' + ((ui.planIdx || 0) + 1) + ' von ' + n + ': ' : '') + 'Jetzt auf die richtige Stelle im Bild tippen.',
+      kn: p ? '<button class="btn sm" data-a="planMehr">' + icon('plus') + 'Noch eine</button>' + (n > 1 ? '<button class="btn sm" data-a="planWeg">Diese entfernen</button><button class="btn sm" data-a="planFertig">Fertig</button>' : '') : ''
+    };
   }
   const pinKind = p => /obst/i.test(p.kat || '') ? 'obst' : /staude|gras|halbstrauch/i.test(p.kat || '') ? 'staude' : 'gehoelz';
   function gartenPlan() {
     const img = planImg || 'img/grundstueck.png';
-    const pins = planPositions().map(o => '<button class="pin k-' + pinKind(o.p) + '" style="left:' + o.x.toFixed(2) + '%;top:' + o.y.toFixed(2) + '%" data-pid="' + o.p.id + '" ' +
+    const pins = planPositions().map(o => '<button class="pin k-' + pinKind(o.p) + (ui.planEdit && o.p.id === ui.planSel && o.i === ui.planIdx ? ' wahl' : '') + '" style="left:' + o.x.toFixed(2) + '%;top:' + o.y.toFixed(2) + '%" data-pid="' + o.p.id + '" data-i="' + o.i + '" ' +
       'data-s="' + esc((plantName(o.p) + ' ' + (o.p.botanisch || '') + ' ' + (o.p.standort || '') + ' ' + (o.p.kat || '')).toLowerCase()) + '" ' +
       (ui.planEdit ? '' : 'data-a="plant" data-id="' + o.p.id + '" ') + 'aria-label="' + esc(plantName(o.p)) + '"><span>' + esc(plantName(o.p)) + '</span></button>').join('');
     const z = ui.planZoom || 1, wahl = ui.planEdit && ui.planSel;
@@ -820,21 +836,22 @@
       '<div class="pills"><button class="' + (ui.planShow ? 'on' : '') + '" data-a="planShow">Alle Punkte zeigen</button>' +
       '<button class="' + (ui.planEdit ? 'on' : '') + '" data-a="planEdit">' + (ui.planEdit ? 'Fertig mit Verschieben' : 'Positionen anpassen') + '</button>' +
       '<button data-a="planImg">Eigenes Luftbild</button>' + (planImg ?'<button data-a="planImgReset">Standardbild</button>' : '') + '</div>' +
-      (ui.planEdit ? '<div class="card planbar"><p class="small" id="planTipp">' + (wahl ? 'Jetzt auf die richtige Stelle im Bild tippen.' : 'Punkt antippen oder Pflanze aus der Liste wählen.') + '</p><div><select id="planSel" aria-label="Pflanze wählen"><option value="">Pflanze wählen …</option>' +
+      (ui.planEdit ? '<div class="card planbar"><p class="small" id="planTipp">' + planLeiste().tipp + '</p><div><select id="planSel" aria-label="Pflanze wählen"><option value="">Pflanze wählen …</option>' +
         S.pflanzen.filter(p => p.status === 'gepflanzt').sort((a, b) => plantName(a).localeCompare(plantName(b), 'de')).map(p => '<option value="' + esc(p.id) + '"' + (p.id === wahl ? ' selected' : '') + '>' + esc(plantName(p) + (p.standort ? ' – ' + p.standort : '')) + '</option>').join('') +
-        '</select><button class="btn sm" id="planUndo" data-a="planUndo"' + (ui.planUndo ? '' : ' disabled') + '>Zurück</button></div></div>' : '') +
+        '</select><button class="btn sm" id="planUndo" data-a="planUndo"' + (ui.planUndo ? '' : ' disabled') + '>Zurück</button></div><div id="planKn">' + planLeiste().kn + '</div></div>' : '') +
       '<div class="planrahmen"><div class="zoom"><button data-a="planZ" data-id="1" aria-label="Vergrößern">+</button><span id="planStufe">' + z + '×</span><button data-a="planZ" data-id="-1" aria-label="Verkleinern">−</button></div><div class="planbox' + (z > 1 ? ' gross' : '') + '" id="planbox">' +
       '<div class="plan' + (ui.planShow || ui.planEdit ? ' show' : '') + (ui.planEdit ? ' edit' : '') + (wahl ? ' setzen' : '') + '" style="width:' + z * 100 + '%" id="plan"><img src="' + esc(img) + '" alt="Luftbild des Grundstücks" draggable="false" onerror="this.parentNode.classList.add(\'leer\');this.remove()">' + pins + '</div></div></div>' +
       '<input type="file" id="planFile" hidden>' + // ohne Filter: so bietet das Handy neben der Fotomediathek auch „Dateien“ an
-      '<p class="muted small" id="planHint" style="margin:10px 4px">' + (ui.planEdit ? 'Erst die Pflanze wählen, dann auf ihre Stelle tippen – die Position wird sofort gespeichert. Mit + wird das Bild größer, verschieben kannst du es mit dem Finger.'
+      '<p class="muted small" id="planHint" style="margin:10px 4px">' + (ui.planEdit ? 'Erst die Pflanze wählen, dann auf ihre Stelle tippen – die Position wird sofort gespeichert. Jede Pflanze hat so viele Punkte, wie bei „Anzahl“ steht. Mit + wird das Bild größer, verschieben kannst du es mit dem Finger.'
         : 'Die Pflanzen liegen unsichtbar über dem Bild: Tippe auf eine Stelle oder suche nach einem Namen. Die Startpositionen sind geschätzt – mit „Positionen anpassen“ schiebst du sie zurecht.') + '</p>' +
       '<div class="legend"><span><i class="k-gehoelz"></i>Ziergehölz</span><span><i class="k-obst"></i>Obst & Beeren</span><span><i class="k-staude"></i>Stauden & Gräser</span></div>';
   }
   function planFilter() {
     const q = (ui.planQ || '').trim().toLowerCase(), plan = $('#plan');
     if (!plan) return;
-    let n = 0;
-    plan.querySelectorAll('.pin').forEach(el => { const hit = !!q && el.dataset.s.includes(q); el.classList.toggle('hit', hit); if (hit) n++; });
+    const arten = new Set();
+    plan.querySelectorAll('.pin').forEach(el => { const hit = !!q && el.dataset.s.includes(q); el.classList.toggle('hit', hit); if (hit) arten.add(el.dataset.pid); });
+    const n = arten.size;
     plan.classList.toggle('searching', !!q);
     const hint = $('#planHint');
     if (hint && q) hint.textContent = n ? n + (n === 1 ? ' Treffer' : ' Treffer') + ' – auf dem Bild markiert. Antippen öffnet den Steckbrief.' : 'Keine Pflanze gefunden.';
@@ -1380,6 +1397,7 @@
     if (ui.lesen !== L || lauf !== L.lauf || !aus.isConnected) return;
     if (!e) { aus.innerHTML = '<p class="vj acht">Keine Zahl erkannt. Ziehe den Rahmen enger um die Ziffern oder tippe den Stand ein.</p>'; return; }
     const feld = sheet.querySelector('[name=stand]'), unsicher = e.stellen.map(s => s.abstand < 0.07 || s.wert < 0.5), komma = e.text.length - e.k;
+    if (e.datum && !(m.n && e.passt)) { aus.innerHTML = '<p class="vj acht">Das sieht nach einem Datum aus, nicht nach dem Zählerstand. Die Anzeige wechselt: Warte, bis der Stand mit der Einheit ' + esc(z.einheit || 'm³') + ' erscheint, und fotografiere dann.</p>'; return; }
     if (unsicher.filter(Boolean).length > unsicher.length * 0.6) { aus.innerHTML = '<p class="vj acht">Die Ziffern sind auf dem Foto nicht sicher zu lesen. Gehe näher heran, halte das Handy gerade und vermeide Spiegelungen, oder tippe den Stand ein. Das Foto wird trotzdem gespeichert.</p>'; return; }
     L.erg = e;
     feld.value = String(e.wert).replace('.', ',');
@@ -1495,8 +1513,20 @@
     planShow: () => { ui.planShow = !ui.planShow; render(true); },
     planEdit: () => { ui.planEdit = !ui.planEdit; ui.planSel = null; ui.planUndo = null; render(true); if (ui.planEdit && window.innerWidth < 700 && (ui.planZoom || 1) < 2) planZoom(2); const pb = $('.planbar'); if (pb) window.scrollTo({ top: pb.getBoundingClientRect().top + window.scrollY - 10 }); },
     planZ: el => planZoom((ui.planZoom || 1) + Number(el.dataset.id)),
-    planUndo: () => { const u = ui.planUndo; if (!u) return; const p = S.pflanzen.find(x => x.id === u.id); ui.planUndo = null; if (p) { if (u.pos) p.pos = u.pos; else delete p.pos; save(); } render(true); toast('Letzte Änderung zurückgenommen'); },
+    planUndo: () => { const u = ui.planUndo; if (!u) return; const p = S.pflanzen.find(x => x.id === u.id); ui.planUndo = null; ui.planSel = null; if (p) { if (u.pos) p.pos = u.pos; else delete p.pos; if (u.pos2) p.pos2 = u.pos2; else delete p.pos2; p.anzahl = u.anzahl; save(); } render(true); toast('Letzte Änderung zurückgenommen'); },
     planImg: () => $('#planFile').click(),
+    planMehr: () => {
+      const p = S.pflanzen.find(x => x.id === ui.planSel); if (!p) return;
+      planMerken(p); p.anzahl = punkte(p) + 1; ui.planIdx = punkte(p) - 1; save(); render(true); toast('Anzahl ist jetzt ' + p.anzahl);
+    },
+    planWeg: () => {
+      const p = S.pflanzen.find(x => x.id === ui.planSel), i = ui.planIdx || 0; if (!p || punkte(p) < 2) return;
+      planMerken(p);
+      const l = [p.pos || null].concat(Array.from({ length: punkte(p) - 1 }, (_, k) => (p.pos2 || [])[k] || null)); l.splice(i, 1);
+      if (l[0]) p.pos = l[0]; else delete p.pos;
+      p.pos2 = l.slice(1); p.anzahl = l.length; ui.planSel = null; save(); render(true); toast('Entfernt, Anzahl ist jetzt ' + p.anzahl + ' – „Zurück“ macht es rückgängig');
+    },
+    planFertig: () => planWahl(null),
     planImgReset: () => { userPlanImg(null); render(true); },
     plant: el => plantSheet(el.dataset.id),
     plantNew: () => plantForm(null),
@@ -1930,6 +1960,7 @@
             pflege: (Array.isArray(x.pflege) ? x.pflege : []).filter(c => c && typeof c === 'object').map(c => ({ id: uid(), typ: txt(c.typ, 20) || 'sonst', titel: txt(c.titel), monate: c.monate, anleitung: txt(c.anleitung, 4000) })) };
           if (isNum(x.preis) && x.preis > 0) p.preis = x.preis;
           if (x.pos && isNum(x.pos.x) && isNum(x.pos.y)) p.pos = { x: Math.min(100, Math.max(0, x.pos.x)), y: Math.min(100, Math.max(0, x.pos.y)) };
+          if (Array.isArray(x.pos2)) p.pos2 = x.pos2.slice(0, 500).map(ortOk);
           return p;
         });
         if (!neu.length) throw new Error('leer');
@@ -2021,21 +2052,23 @@
   // Mit der Maus lässt sich ein Punkt zusätzlich ziehen; am Handy würde der Finger ihn verdecken.
   let drag = null, gezogen = false;
   const planProzent = e => { const r = $('#plan').getBoundingClientRect(); return r.width && r.height ? { x: +Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)).toFixed(2), y: +Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100)).toFixed(2) } : null; };
-  const planPin = id => [...document.querySelectorAll('#plan .pin')].find(el => el.dataset.pid === id);
-  function planWahl(id, zeigen) {
-    ui.planSel = id || null;
+  const planPin = id => [...document.querySelectorAll('#plan .pin')].find(el => el.dataset.pid === id && +el.dataset.i === (ui.planIdx || 0));
+  function planWahl(id, zeigen, idx) {
+    ui.planSel = id || null; ui.planIdx = idx || 0;
     const plan = $('#plan'), sel = $('#planSel'); if (!plan) return;
     plan.classList.toggle('setzen', !!id);
-    plan.querySelectorAll('.pin').forEach(el => el.classList.toggle('wahl', el.dataset.pid === id));
+    plan.querySelectorAll('.pin').forEach(el => el.classList.toggle('wahl', el.dataset.pid === id && +el.dataset.i === ui.planIdx));
     if (sel) sel.value = id || '';
-    const h = $('#planTipp'); if (h) h.textContent = id ? 'Jetzt auf die richtige Stelle im Bild tippen.' : 'Punkt antippen oder Pflanze aus der Liste wählen.';
+    const h = $('#planTipp'); const le = planLeiste(), kn = $('#planKn'); if (h) h.textContent = le.tipp; if (kn) kn.innerHTML = le.kn;
     const pin = id && planPin(id), box = $('#planbox');
     if (zeigen && pin && box) box.scrollTo({ left: pin.offsetLeft - box.clientWidth / 2, top: pin.offsetTop - box.clientHeight / 2, behavior: 'smooth' });
   }
+  const planMerken = p => { ui.planUndo = { id: p.id, pos: p.pos ? Object.assign({}, p.pos) : null, pos2: p.pos2 ? p.pos2.map(o => o && Object.assign({}, o)) : null, anzahl: p.anzahl }; };
   function planSetzen(id, pos) {
-    const p = S.pflanzen.find(x => x.id === id), pin = planPin(id); if (!p || !pos) return;
-    ui.planUndo = { id, pos: p.pos ? Object.assign({}, p.pos) : null };
-    p.pos = pos; save();
+    const p = S.pflanzen.find(x => x.id === id), pin = planPin(id), i = ui.planIdx || 0; if (!p || !pos) return;
+    planMerken(p);
+    if (i) { p.pos2 = Array.from({ length: Math.max(i, (p.pos2 || []).length) }, (_, k) => (p.pos2 || [])[k] || null); p.pos2[i - 1] = pos; } else p.pos = pos;
+    save();
     if (pin) { pin.style.left = pos.x + '%'; pin.style.top = pos.y + '%'; }
     const u = $('#planUndo'); if (u) u.disabled = false;
   }
@@ -2063,16 +2096,20 @@
     const pos = planProzent(e); if (!pos) return;
     drag.pos = pos; drag.pin.classList.add('hit'); drag.pin.style.left = pos.x + '%'; drag.pin.style.top = pos.y + '%';
   });
-  const endDrag = () => { if (!drag) return; if (gezogen && drag.pos) planSetzen(drag.pin.dataset.pid, drag.pos); drag.pin.classList.remove('hit'); drag = null; };
+  const endDrag = () => { if (!drag) return; if (gezogen && drag.pos) { ui.planIdx = +drag.pin.dataset.i; planSetzen(drag.pin.dataset.pid, drag.pos); } drag.pin.classList.remove('hit'); drag = null; };
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
   document.addEventListener('click', e => {
     if (!e.target.closest('.plan.edit')) return;
     if (gezogen) { gezogen = false; return; } // gehört noch zum Ziehen
-    if (ui.planSel) { const id = ui.planSel; planSetzen(id, planProzent(e)); planWahl(null); toast('Position gespeichert'); return; }
-    const pin = e.target.closest('.pin'); if (pin) planWahl(pin.dataset.pid);
+    if (ui.planSel) {
+      const id = ui.planSel; planSetzen(id, planProzent(e)); const p = S.pflanzen.find(x => x.id === id), o = p ? punktOffen(p) : -1;
+      if (o < 0) planWahl(null); else planWahl(id, false, o); // gleich der nächste noch offene Punkt
+      toast('Position gespeichert'); return;
+    }
+    const pin = e.target.closest('.pin'); if (pin) planWahl(pin.dataset.pid, false, +pin.dataset.i);
   });
-  document.addEventListener('change', e => { if (e.target.id === 'planSel') planWahl(e.target.value, true); });
+  document.addEventListener('change', e => { if (e.target.id !== 'planSel') return; const p = S.pflanzen.find(x => x.id === e.target.value); planWahl(e.target.value, true, p ? Math.max(0, punktOffen(p)) : 0); });
 
   window.addEventListener('hashchange', () => { if (/^#haushalt=/i.test(location.hash)) { checkJoinLink(); return; } closeSheet(); render(); });
 

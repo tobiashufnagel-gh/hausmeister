@@ -166,6 +166,12 @@ table.cal { border-collapse: collapse; width: 100%; min-width: 640px; font-size:
 .plant { text-align: left; display: flex; flex-direction: column; gap: 6px; }
 .plant b { font-size: 16.5px; }
 .plant em { color: var(--muted); font-size: 13.5px; }
+.pkopf { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; }
+.pkopf > span { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
+.pkopf img { width: 76px; height: 76px; flex: none; border-radius: 12px; object-fit: cover; background: var(--surface-2); }
+.plant.fehlt .pkopf img { display: none; }
+.pfl-titel { display: block; width: 100%; margin-top: 12px; }
+.pfl-titel img { max-height: 300px; }
 .months { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; margin-top: 4px; }
 .months span { height: 20px; border-radius: 4px; background: var(--surface-2); font-size: 10px; color: var(--muted); display: grid; place-items: center; }
 .months span.on { background: var(--c-bluete); color: #fff; font-weight: 700; }

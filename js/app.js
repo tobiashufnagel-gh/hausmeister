@@ -658,17 +658,24 @@
   const ort = () => S.meta.find(x => x.id === 'ort');
   const grad = v => num(v, 1) + ' °C';
   const stationOk = () => !!station && isNum(station.t) && isNum(station.ts) && Date.now() - station.ts * 1000 < 2 * 3600e3;
+  // Wettercode des Wetterdienstes (WMO) -> Symbol und Beschreibung
+  function wxSym(c) {
+    if (!isNum(c)) return null;
+    return c === 0 ? ['☀️', 'sonnig'] : c === 1 ? ['🌤️', 'überwiegend sonnig'] : c === 2 ? ['⛅', 'wolkig'] : c === 3 ? ['☁️', 'bedeckt'] :
+      c <= 48 ? ['🌫️', 'Nebel'] : c <= 57 ? ['🌦️', 'Nieselregen'] : c <= 67 ? ['🌧️', 'Regen'] : c <= 77 ? ['🌨️', 'Schnee'] :
+      c <= 82 ? ['🌦️', 'Regenschauer'] : c <= 86 ? ['🌨️', 'Schneeschauer'] : ['⛈️', 'Gewitter'];
+  }
   function wxData() { try { const c = JSON.parse(lsGet(KEY_WX)), o = ort(); return c && o && c.lat === o.lat && c.lon === o.lon ? c : null; } catch (e) { return null; } }
   async function wxLoad(force) {
     const o = ort();
     if (!o || wxBusy) return;
     const c = wxData();
-    if (force !== true && c && Date.now() - c.t < 3600e3) return;
+    if (force !== true && c && c.d && c.d.weather_code && Date.now() - c.t < 3600e3) return;
     wxBusy = true;
     try {
-      const j = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + o.lat + '&longitude=' + o.lon + '&timezone=Europe%2FBerlin&current=temperature_2m&daily=temperature_2m_min,temperature_2m_max,precipitation_sum&forecast_days=4').then(r => r.json());
+      const j = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + o.lat + '&longitude=' + o.lon + '&timezone=Europe%2FBerlin&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_min,temperature_2m_max,precipitation_sum&forecast_days=4').then(r => r.json());
       if (j && j.daily && Array.isArray(j.daily.temperature_2m_min)) {
-        lsSet(KEY_WX, JSON.stringify({ t: Date.now(), lat: o.lat, lon: o.lon, cur: j.current ? j.current.temperature_2m : null, d: j.daily }));
+        lsSet(KEY_WX, JSON.stringify({ t: Date.now(), lat: o.lat, lon: o.lon, cur: j.current ? j.current.temperature_2m : null, code: j.current ? j.current.weather_code : null, d: j.daily }));
         if (route().name === 'heute') render(true);
       }
     } catch (e) { /* ohne Netz: später erneut */ } finally { wxBusy = false; }
@@ -676,7 +683,7 @@
   function wxCard() {
     const o = ort(), c = wxData(), stOk = stationOk();
     if (!o && !stOk) return '<h2 class="sec">Frostwarnung</h2><div class="card"><p class="muted">Gib unter „Mehr“ euren Ort an – dann warnt die App vor Frost und erinnert bei Hitze ans Gießen.</p><p style="margin-top:10px"><a class="btn sm" href="#/mehr">Ort einstellen</a></p></div>';
-    if (o && (!c || Date.now() - c.t > 3600e3)) setTimeout(wxLoad, 300);
+    if (o && (!c || !c.d.weather_code || Date.now() - c.t > 3600e3)) setTimeout(wxLoad, 300);
     const cur = stOk ? station.t : c && isNum(c.cur) ? c.cur : null;
     const d = c && c.d, m = new Date().getMonth() + 1, tips = [];
     const mins = d ? d.temperature_2m_min.slice(0, 3) : [], maxs = d ? (d.temperature_2m_max || []).slice(0, 3) : [];
@@ -703,8 +710,13 @@
     }
     const alt = stOk ? Math.max(0, Math.round((Date.now() - station.ts * 1000) / 60000)) : null;
     const quelle = stOk ? 'eigene Wetterstation · ' + (alt < 2 ? 'gerade eben' : 'vor ' + alt + ' Min.') : o ? 'Wetterdienst für ' + esc(o.n) : '';
-    const tage = mins.map((v, i) => isNum(v) ? '<div><span class="muted small">' + ['Heute', 'Morgen', 'Übermorgen'][i] + '</span><b class="' + (v <= 0 ? 'kalt' : '') + '">' + num(v, 0) + '°</b><span class="muted small">bis ' + (isNum(maxs[i]) ? num(maxs[i], 0) + '°' : '–') + '</span></div>' : '').join('');
-    return '<h2 class="sec">Wetter</h2><div class="card wx ' + level + '"><div class="wx-top"><div class="wx-cur">' + (cur != null ? grad(cur) : '–') + '</div><div class="muted small">Außentemperatur<br>' + quelle + '</div></div>' +
+    const codes = d && d.weather_code || [], mm = d && d.precipitation_sum || [];
+    const tage = mins.map((v, i) => isNum(v) ? '<div><span class="muted small">' + ['Heute', 'Morgen', 'Übermorgen'][i] + '</span>' +
+      (wxSym(codes[i]) ? '<span class="wx-sym" role="img" aria-label="' + wxSym(codes[i])[1] + '" title="' + wxSym(codes[i])[1] + '">' + wxSym(codes[i])[0] + '</span>' : '') +
+      '<b class="' + (v <= 0 ? 'kalt' : '') + '">' + num(v, 0) + '°</b><span class="muted small">bis ' + (isNum(maxs[i]) ? num(maxs[i], 0) + '°' : '–') + '</span>' +
+      '<span class="muted small">' + (isNum(mm[i]) && mm[i] >= 0.5 ? num(mm[i], 0) + ' mm' : 'trocken') + '</span></div>' : '').join('');
+    const jetzt = stOk && station.regen ? ['🌧️', 'Regen'] : wxSym(c && c.code);
+    return '<h2 class="sec">Wetter</h2><div class="card wx ' + level + '"><div class="wx-top">' + (jetzt ? '<span class="wx-sym gross" role="img" aria-label="' + jetzt[1] + '" title="' + jetzt[1] + '">' + jetzt[0] + '</span>' : '') + '<div class="wx-cur">' + (cur != null ? grad(cur) : '–') + '</div><div class="muted small">Außentemperatur<br>' + quelle + '</div></div>' +
       (tage ? '<div class="wx-tage">' + tage + '</div>' : o ? '<p class="muted small" style="margin-top:8px">Vorhersage wird geladen …</p>' : '<p class="muted small" style="margin-top:8px">Für die Vorhersage der nächsten Nächte bitte unter „Mehr“ den Ort angeben.</p>') +
       (stOk ? wxStation() : '') +
       tips.map((t, i) => '<p class="wx-tip' + (i === 0 ? ' erste' : '') + '">' + esc(t) + '</p>').join('') + '</div>';
@@ -731,7 +743,7 @@
       (o ? '<p>Ort: <b>' + esc(o.n) + '</b></p><p class="muted small" style="margin-top:6px">Die Vorhersage kommt vom freien Wetterdienst Open-Meteo. Dorthin wird nur die ungefähre Lage (auf etwa 1 km gerundet) geschickt.</p><p style="margin-top:10px"><button class="btn sm" data-a="ortReset">Ort ändern</button></p>'
         : '<form class="f" data-f="ort"><label>Euer Ort (für die Frost- und Hitzewarnung)<input name="q" placeholder="Ort oder Postleitzahl" maxlength="40" required></label><div class="acts"><button class="btn primary">Suchen</button></div></form>' +
           (ortHits ? (ortHits.length ? '<div class="pills" style="margin-top:10px">' + ortHits.map((h, i) => '<button data-a="ortPick" data-id="' + i + '">' + esc(h.name + (h.admin1 ? ', ' + h.admin1 : '') + (h.country_code && h.country_code !== 'DE' ? ' (' + h.country_code + ')' : '')) + '</button>').join('') + '</div>' : '<p class="muted small" style="margin-top:10px">Nichts gefunden.</p>') : '') +
-          '<p class="muted small" style="margin-top:10px">Die Suche und die Vorhersage laufen über den freien Wetterdienst Open-Meteo. Der Ort wird im Haushalt gespeichert, nicht im öffentlichen Code.</p>') +
+          '<p class="muted small" style="margin-top:10px">Die Suche und die Vorhersage laufen über den freien Wetterdienst Open-Meteo, bei Postleitzahlen notfalls über das freie Verzeichnis zippopotam.us. Der Ort wird im Haushalt gespeichert, nicht im öffentlichen Code.</p>') +
       '<p class="muted small" style="margin-top:10px">' + (stOk ? 'Die eigene Wetterstation liefert Daten: ' + grad(station.t) + '.' : 'Keine eigene Wetterstation verbunden – die aktuelle Temperatur kommt vom Wetterdienst.') + '</p></div>';
   }
 
@@ -1279,7 +1291,10 @@
       if (q.length < 2) return;
       const geo = cc => fetch('https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) + '&count=10&language=de&format=json' + (cc ? '&countryCode=' + cc : '')).then(r => r.json()).then(j => j.results || []);
       const rank = c => ({ DE: 0, AT: 1, CH: 2 }[c] == null ? 3 : { DE: 0, AT: 1, CH: 2 }[c]);
-      (/^\d{5}$/.test(q) ? geo('DE') : geo()).then(a => { ortHits = a.sort((x, y) => rank(x.country_code) - rank(y.country_code)).slice(0, 6); render(true); },
+      // Postleitzahlen kennt der Wetterdienst nur lückenhaft – dann hilft das freie PLZ-Verzeichnis zippopotam.us.
+      const plz = () => fetch('https://api.zippopotam.us/de/' + q).then(r => r.ok ? r.json() : { places: [] }).then(j => (j.places || []).map(p => (
+        { name: p['place name'], admin1: p.state, country_code: 'DE', latitude: Number(p.latitude), longitude: Number(p.longitude) })).filter(p => p.name && isNum(p.latitude) && isNum(p.longitude)));
+      (/^\d{5}$/.test(q) ? geo('DE').then(a => a.length ? a : plz()) : geo()).then(a => { ortHits = a.sort((x, y) => rank(x.country_code) - rank(y.country_code)).slice(0, 6); render(true); },
         () => toast('Keine Verbindung zum Wetterdienst – bitte später noch einmal', true));
     },
     meter: fd => {

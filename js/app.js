@@ -28,6 +28,7 @@
     garten: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',
     projekte: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
     mehr: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+    kalender: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
     check: '<path d="M20 6 9 17l-5-5"/>', plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
     chev: '<path d="m9 18 6-6-6-6"/>', edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     schnitt: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/>',
@@ -387,6 +388,70 @@
       '<h2 class="sec">Zählerstände</h2><div class="card">' + (meters ||'<span class="muted">Noch keine Zähler angelegt.</span>') + '</div>' +
       (neu.length ? '<h2 class="sec">Noch nie protokolliert <span>' + neu.length + '</span></h2><div class="card"><p class="muted">Diese Wartungen haben noch kein Datum. Trage beim nächsten Mal einfach „Erledigt“ ein (auch rückwirkend mit dem letzten bekannten Datum) – ab dann erinnert dich die App rechtzeitig.</p><p style="margin-top:10px"><a class="btn sm" href="#/haus">Zur Wartungsliste</a></p></div>' : '') +
       (blueht.length ? '<h2 class="sec">Blüht gerade</h2><div class="pills">' + blueht.map(p => '<button data-a="plant" data-id="' + p.id + '">' + esc(plantName(p)) + '</button>').join('') + '</div>' : '');
+  };
+
+  // ----- Gemeinsamer Kalender: Wartung, Garten, Müllabfuhr -----
+  // Voraussichtliche Tage einer Aufgabe mit festem Abstand. Überfälliges steht auf heute, ab da wird weitergerechnet.
+  function geplant(t, von, bis) {
+    const st = status(t), out = [], saison = t.monate && t.monate.length ? t.monate : null;
+    if (!t.tage && saison) return out; // nur an Monate gebunden -> kein fester Tag
+    if (st.state === 'neu') return out; // noch nie erledigt -> Datum unbekannt
+    const schritt = Math.max(1, t.tage || 365), now = today();
+    let d = st.due < now ? now : st.due;
+    for (let i = 0; i < 2000 && d <= bis; i++) {
+      if (saison && !saison.includes(d.getMonth() + 1)) { d = nextSeasonStart(saison, d); continue; }
+      if (d >= von) out.push({ d, ueber: i === 0 && st.state === 'ueber' ? st : null });
+      d = addDays(d, schritt);
+    }
+    return out;
+  }
+  const KAL = { haus: 'Haus', garten: 'Garten', muell: 'Müll' };
+  function kalMonat(y, m) {
+    const von = new Date(y, m - 1, 1), bis = new Date(y, m, 0), a = iso(von), b = iso(bis), ev = [], monat = [], all = allTasks(), byId = new Map(all.map(t => [t.id, t]));
+    let ohne = 0;
+    all.forEach(t => {
+      geplant(t, von, bis).forEach(x => ev.push({ d: iso(x.d), art: t.bereich, titel: t.titel, id: t.id, chip: x.ueber ? stLabel(x.ueber) : '', st: x.ueber ? 'ueber' : '' }));
+      if (!t.tage && t.monate && t.monate.includes(m)) monat.push(t);
+      else if (status(t).state === 'neu') ohne++;
+    });
+    const seen = new Set();
+    S.muell.forEach(k => k.termine.forEach(e => { if (e.d >= a && e.d <= b && !seen.has(e.d + e.t)) { seen.add(e.d + e.t); ev.push({ d: e.d, art: 'muell', titel: e.t, chip: 'Abholung', st: '' }); } }));
+    S.log.forEach(l => { const t = byId.get(l.taskId); if (t && l.datum >= a && l.datum <= b) ev.push({ d: l.datum, art: t.bereich, titel: t.titel, id: t.id, chip: 'Erledigt ✓', st: 'ok', fertig: true }); });
+    S.geraete.forEach(g => { if (isDate(g.garantie) && g.garantie >= a && g.garantie <= b) ev.push({ d: g.garantie, art: 'haus', titel: 'Garantie endet: ' + g.name, ger: g.id, chip: '', st: '' }); });
+    ev.sort((x, z) => x.d < z.d ? -1 : x.d > z.d ? 1 : x.titel.localeCompare(z.titel, 'de'));
+    return { ev, monat, ohne };
+  }
+  const kalRow = e => {
+    const in_ = '<i class="kp k-' + e.art + '"></i><span class="grow">' + esc(e.titel) + '</span>' + (e.chip ? '<span class="chip' + (e.st ? ' st-' + e.st : '') + '">' + esc(e.chip) + '</span>' : '');
+    return e.id || e.ger ? '<button class="krow" data-a="' + (e.ger ? 'ger' : 'task') + '" data-id="' + esc(e.ger || e.id) + '">' + in_ + '</button>' : '<div class="krow">' + in_ + '</div>';
+  };
+  V.kalender = () => {
+    const now = today(), h = iso(now), k = ui.kal || (ui.kal = { y: now.getFullYear(), m: now.getMonth() + 1, f: 'alle', tag: null });
+    const { ev, monat, ohne } = kalMonat(k.y, k.m), passt = a => k.f === 'alle' || k.f === a, L = ev.filter(e => passt(e.art)), M = monat.filter(t => passt(t.bereich));
+    const by = {}; L.forEach(e => (by[e.d] = by[e.d] || []).push(e));
+    const leer = (new Date(k.y, k.m - 1, 1).getDay() + 6) % 7, n = new Date(k.y, k.m, 0).getDate(), jetzt = k.y === now.getFullYear() && k.m === now.getMonth() + 1;
+    let zellen = '<span></span>'.repeat(leer);
+    for (let i = 1; i <= n; i++) {
+      const d = iso(new Date(k.y, k.m - 1, i)), x = by[d] || [], arten = Object.keys(KAL).filter(a => x.some(e => e.art === a));
+      zellen += '<button class="' + [d === h ? 'heute' : '', d === k.tag ? 'on' : ''].join(' ').trim() + '" data-a="kalTag" data-id="' + d + '" aria-label="' + i + '. ' + MONL[k.m - 1] + ', ' + x.length + ' Einträge"' + (d === k.tag ? ' aria-pressed="true"' : '') + '>' + i +
+        '<span class="kps">' + arten.map(a => '<i class="kp k-' + a + '"></i>').join('') + '</span></button>';
+    }
+    const lang = d => parse(d).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }) + (d === h ? ' · heute' : '');
+    const tage = k.tag ? [k.tag] : Object.keys(by).sort().filter(d => !jetzt || d >= h);
+    const agenda = tage.map(d => '<h2 class="sec">' + esc(lang(d)) + '</h2>' + (by[d] ? '<div class="card klist">' + by[d].map(kalRow).join('') + '</div>' : '<div class="empty">An diesem Tag steht nichts an.</div>')).join('');
+    const block = (art, titel) => {
+      const x = M.filter(t => t.bereich === art).sort((a, b) => a.titel.localeCompare(b.titel, 'de'));
+      return x.length ? '<details class="card kdet"' + (x.length <= 8 ? ' open' : '') + '><summary>' + titel + ' <span class="chip">' + x.length + '</span></summary><div class="klist">' +
+        x.map(t => { const st = jetzt ? status(t) : null; return kalRow({ art, titel: t.titel, id: t.id, chip: st && st.erledigt ? 'Erledigt ✓' : '', st: 'ok' }); }).join('') + '</div></details>' : '';
+    };
+    return '<div class="head"><div><h1>Kalender</h1><p>Wartung, Garten und Müllabfuhr auf einen Blick</p></div>' + (jetzt ? '' : '<button class="btn" data-a="kalHeute">Heute</button>') + '</div>' +
+      '<div class="pills">' + [['alle', 'Alles']].concat(Object.entries(KAL)).map(x => '<button class="' + (k.f === x[0] ? 'on' : '') + '" data-a="kalF" data-id="' + x[0] + '">' + (KAL[x[0]] ? '<i class="kp k-' + x[0] + '"></i> ' : '') + x[1] + '</button>').join('') + '</div>' +
+      '<div class="monthnav"><button class="btn sm" data-a="kalMon" data-id="-1" aria-label="Vorheriger Monat">‹</button><h2>' + MONL[k.m - 1] + ' ' + k.y + '</h2><button class="btn sm" data-a="kalMon" data-id="1" aria-label="Nächster Monat">›</button></div>' +
+      '<div class="card kal"><div class="kg kopf">' + ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(d => '<span>' + d + '</span>').join('') + '</div><div class="kg">' + zellen + '</div></div>' +
+      (k.tag ? '<p style="margin-top:12px"><button class="btn sm" data-a="kalTag" data-id="' + k.tag + '">Ganzen Monat zeigen</button></p>' : '') +
+      (agenda || (M.length ? '' : '<div class="empty" style="margin-top:14px">In diesem Monat steht ' + (jetzt ? 'ab heute ' : '') + 'nichts an.</div>')) +
+      (!k.tag && M.length ? '<h2 class="sec">Irgendwann in diesem Monat</h2><div class="stack">' + block('haus', 'Haus') + block('garten', 'Garten') + '</div>' : '') +
+      (!k.tag && ohne && k.f !== 'muell' ? '<p class="muted small" style="margin-top:16px">' + ohne + ' wiederkehrende Aufgaben fehlen hier, weil sie noch nie als erledigt eingetragen wurden. Sobald du das letzte Datum einträgst, erscheint der nächste Termin. <a href="#/haus">Zur Wartungsliste</a></p>' : '');
   };
 
   V.haus = () => {
@@ -977,7 +1042,7 @@
   }
 
   // ---------- Navigation / Rendern ----------
-  const NAV = [['heute', 'Heute'], ['haus', 'Haus'], ['garten', 'Garten'], ['projekte', 'Projekte'], ['mehr', 'Mehr']];
+  const NAV = [['heute', 'Heute'], ['haus', 'Haus'], ['garten', 'Garten'], ['kalender', 'Kalender'], ['projekte', 'Projekte'], ['mehr', 'Mehr']];
   function route() {
     const p = location.hash.replace(/^#\/?/, '').split('/');
     if (p[0] === 'zaehler') { p[0] = 'haus'; ui.hausTab = 'zaehler'; } // frühere Adresse
@@ -1149,6 +1214,10 @@
     taskEdit: el => taskForm(S.tasks.find(t => t.id === el.dataset.id)),
     taskDel: () => { if (!confirm('Aufgabe samt Verlauf löschen?')) return; const id = ui.ctx.taskId; S.tasks = S.tasks.filter(t => t.id !== id); S.log = S.log.filter(l => l.taskId !== id); done('Aufgabe gelöscht'); },
     logDel: el => { S.log = S.log.filter(l => l.id !== el.dataset.id); save(); render(true); taskSheet(ui.ctx.taskId); },
+    kalMon: el => { const d = new Date(ui.kal.y, ui.kal.m - 1 + Number(el.dataset.id), 1); Object.assign(ui.kal, { y: d.getFullYear(), m: d.getMonth() + 1, tag: null }); render(true); },
+    kalHeute: () => { const f = ui.kal.f; ui.kal = null; V.kalender(); ui.kal.f = f; render(true); },
+    kalTag: el => { ui.kal.tag = ui.kal.tag === el.dataset.id ? null : el.dataset.id; render(true); },
+    kalF: el => { ui.kal.f = el.dataset.id; render(true); },
     hausKat: el => { ui.hausKat = el.dataset.id; render(true); },
     gTab: el => { ui.gartenTab = el.dataset.id; render(true); },
     mon: el => { ui.monat = ((ui.monat - 1 + Number(el.dataset.id) + 12) % 12) + 1; render(true); },

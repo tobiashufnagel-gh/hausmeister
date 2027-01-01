@@ -85,6 +85,7 @@
       p.pflege = objs(p.pflege);
       p.pflege.forEach(c => { c.monate = months(c.monate); c.titel = String(c.titel || ''); });
       if (p.pos && !(isNum(p.pos.x) && isNum(p.pos.y))) delete p.pos;
+      if (p.fotos) p.fotos = objs(p.fotos).filter(x => x.id).map(x => ({ id: String(x.id), d: isDate(x.d) ? x.d : '' }));
     });
     d.projekte.forEach(p => {
       p.titel = String(p.titel || 'Projekt');
@@ -693,8 +694,8 @@
     const f = [['gepflanzt', 'Gepflanzt'], ['vorschlag', 'Ideen & Vorschläge'], ['alle', 'Alle']];
     return (hasV ? '<div class="pills">' + f.map(x => '<button class="' + (ui.pflFilter === x[0] ? 'on' : '') + '" data-a="pflFilter" data-id="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' : '') +
       (list.length ? Object.keys(groups).map(g => '<h2 class="sec">' + esc(g) + ' <span>' + groups[g].length + '</span></h2><div class="grid">' + groups[g].map(p =>
-        '<button class="card plant" data-a="plant" data-id="' + p.id + '"><span><b>' + esc(plantName(p)) + '</b>' + ((p.anzahl || 1) > 1 ? ' <span class="chip">' + p.anzahl + ' ×</span>' : '') + '</span>' +
-        '<em>' + esc(p.botanisch || '') + '</em><span class="small muted">' + esc(p.kat || '') + '</span>' +
+        '<button class="card plant" data-a="plant" data-id="' + p.id + '"><span class="pkopf"><span><b>' + esc(plantName(p)) + '</b>' + ((p.anzahl || 1) > 1 ? ' <span class="chip">' + p.anzahl + ' ×</span>' : '') +
+        '<em>' + esc(p.botanisch || '') + '</em><span class="small muted">' + esc(p.kat || '') + '</span></span>' + (p.fotos && p.fotos.length ? '<img data-foto="' + esc(p.fotos[0].id) + '_t" alt="">' : '') + '</span>' +
         '<span class="months" aria-label="Blütezeit">' + MON.map((n, i) => '<span class="' + ((p.bluete || []).includes(i + 1) ? 'on' : '') + (i + 1 === cur ? ' cur' : '') + '">' + n[0] + '</span>').join('') + '</span></button>').join('') + '</div>').join('')
         : '<div class="empty">' + (S.pflanzen.length ? 'Keine Pflanzen in dieser Ansicht.' : 'Noch keine Pflanzen. Lege sie oben mit „Pflanze“ an oder lies unten eine Pflanzenliste ein.') + '</div>') +
       '<h2 class="sec">Pflanzenliste als Datei</h2><div class="card"><p class="muted">Mit einer Pflanzendatei bekommt jeder Haushalt seine eigene Bepflanzung – samt Pflegeplan und Position im Plan.</p>' +
@@ -1090,6 +1091,7 @@
     if (planImg) y.queueBlob('plan');
     S.ablesungen.forEach(a => { if (a.foto) y.queueBlob(a.id); });
     S.notfall.concat(S.geraete).forEach(x => { if (x.foto) y.queueBlob(x.foto); (x.dateien || []).forEach(d => y.queueBlob(d.id)); });
+    S.pflanzen.forEach(p => (p.fotos || []).forEach(f => { y.queueBlob(f.id + '_t'); y.queueBlob(f.id); }));
   }
   function joinCode(raw) {
     const code = String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, ''), y = window.HMSync;
@@ -1224,7 +1226,7 @@
       '<div class="care t-' + c.typ + '"><h4><span>' + esc(CARE[c.typ]) + ': ' + esc(c.titel) + ' <span class="chip' + (c.monate.includes(cur) ? ' st-faellig' : '') + '">' + esc(monthsText(c.monate)) + '</span></span>' +
       '<button class="x" data-a="careEdit" data-id="' + c.id + '" aria-label="Pflege bearbeiten">' + icon('edit') + '</button></h4><p>' + esc(c.anleitung) + '</p></div>').join('');
     openSheet(plantName(p),
-      '<p class="muted"><em>' + esc(p.botanisch || '') + '</em></p>' +
+      '<p class="muted"><em>' + esc(p.botanisch || '') + '</em></p>' + pflFotos(p) +
       '<p style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><span class="chip ' + (p.status === 'gepflanzt' ? 'green' : '') + '">' + (p.status === 'gepflanzt' ? 'Gepflanzt' : 'Idee / Vorschlag') + '</span>' +
       (p.kat ? '<span class="chip">' + esc(p.kat) + '</span>' : '') + ((p.anzahl || 1) > 1 ? '<span class="chip">' + p.anzahl + ' Stück</span>' : '') + (p.preis ? '<span class="chip">' + eur(p.preis) + '</span>' : '') + '</p>' +
       '<div class="box"><h4>Standort</h4><p>' + esc(p.standort || 'noch nicht eingetragen') + '</p></div>' +
@@ -1233,6 +1235,43 @@
       '<h2 class="sec" style="margin-left:0">Pflege im Jahreslauf</h2>' + (care || '<p class="muted small">Noch keine Pflegehinweise.</p>') + vorlagenBox(p) +
       '<div class="box"><h4>Mehr im Internet</h4><p style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn sm" style="text-decoration:none" href="' + esc(suchLink(p)) + '" target="_blank" rel="noopener noreferrer">Pflege im Web suchen</a><a class="btn sm" style="text-decoration:none" href="' + esc(suchLink(p, 'baumschule-horstmann.de')) + '" target="_blank" rel="noopener noreferrer">Bei Horstmann suchen</a></p></div>' +
       '<p style="margin-top:16px;display:flex;gap:10px"><button class="btn" style="flex:1" data-a="careNew">' + icon('plus') + 'Pflegehinweis</button><button class="btn" style="flex:1" data-a="plantEdit">' + icon('edit') + 'Bearbeiten</button></p>');
+    hydrateFotos();
+  }
+  // ----- Fotos einer Pflanze: das erste ist das Titelbild; zu jedem gibt es eine kleine Fassung (<id>_t) für die Liste. -----
+  const FOTO_MAX = 12;
+  function pflFotos(p) {
+    const l = p.fotos || [];
+    return (l.length ? '<button class="nf-foto pfl-titel" data-a="pfFoto" data-id="' + esc(l[0].id) + '"><img data-foto="' + esc(l[0].id) + '" alt="Foto: ' + esc(plantName(p)) + '"></button>' : '') +
+      (l.length > 1 ? '<div class="fotos" style="margin-top:8px">' + l.slice(1).map(f => '<button data-a="pfFoto" data-id="' + esc(f.id) + '"><img data-foto="' + esc(f.id) + '_t" alt="Foto vom ' + (f.d ? fmtDate(f.d) : 'unbekannten Datum') + '"><span>' + (f.d ? fmtDate(f.d) : '') + '</span></button>').join('') + '</div>' : '') +
+      (l.length < FOTO_MAX ? '<p style="margin-top:10px"><button class="btn sm" data-a="pfNeu">' + icon('foto') + (l.length ? 'Weiteres Foto' : 'Foto hinzufügen') + '</button></p><input type="file" id="pfFile" accept="image/*" multiple hidden>' : '');
+  }
+  const dropPflFotos = p => (p.fotos || []).forEach(f => { dropFoto(f.id); dropFoto(f.id + '_t'); });
+  async function pflFotosDazu(pid, files) {
+    let ok = 0, fehler = '';
+    toast(files.length > 1 ? 'Fotos werden gespeichert …' : 'Foto wird gespeichert …');
+    for (const file of files) {
+      const p = S.pflanzen.find(x => x.id === pid); if (!p) return;
+      if ((p.fotos || []).length >= FOTO_MAX) { fehler = 'höchstens ' + FOTO_MAX + ' Fotos je Pflanze'; break; }
+      try {
+        const id = pid + '_' + uid(), gross = await scaleImage(file, 1280, 0.7), klein = await scaleImage(file, 240, 0.65);
+        await blobs.put(id, gross); await blobs.put(id + '_t', klein);
+        const ziel = S.pflanzen.find(x => x.id === pid); // kann sich durch den Abgleich erneuert haben
+        if (!ziel) { blobs.del(id); blobs.del(id + '_t'); return; }
+        ziel.fotos = (ziel.fotos || []).concat({ id, d: iso(new Date(Math.min(file.lastModified || Date.now(), Date.now()))) });
+        save(); ok++;
+        if (window.HMSync) { window.HMSync.queueBlob(id + '_t'); window.HMSync.queueBlob(id); }
+      } catch (err) { fehler = err && err.message ? imgError(err) : 'Ein Foto konnte nicht gespeichert werden'; }
+    }
+    render(true);
+    if (sheet.open && ui.ctx && ui.ctx.plantId === pid && $('#pfFile')) plantSheet(pid);
+    if (fehler) toast((ok ? ok + ' gespeichert – ' : '') + fehler, true); else toast(ok === 1 ? 'Foto gespeichert' : ok + ' Fotos gespeichert');
+  }
+  function pflFotoSheet(pid, id) {
+    const p = S.pflanzen.find(x => x.id === pid), i = p ? (p.fotos || []).findIndex(f => f.id === id) : -1; if (i < 0) return;
+    ui.ctx = { pfPlant: pid, pfId: id };
+    openSheet(plantName(p), (p.fotos[i].d ? '<p class="muted">Foto vom ' + fmtDate(p.fotos[i].d) + '</p>' : '') + '<p class="foto-gross"><img data-foto="' + esc(id) + '" alt="Foto: ' + esc(plantName(p)) + '"></p>' +
+      '<p style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="plant" data-id="' + esc(pid) + '">Zurück zur Pflanze</button>' + (i ? '<button class="btn" data-a="pfTitel">Als Titelbild</button>' : '') + '<button class="btn danger" data-a="pfDel">Löschen</button></p>');
+    hydrateFotos();
   }
   // ----- Pflegevorlagen (js/pflege.js) und Websuche -----
   const suchLink = (p, seite) => 'https://www.google.com/search?q=' + encodeURIComponent((seite ? 'site:' + seite + ' ' : '') + [p.name, p.sorte, p.botanisch].filter(Boolean).join(' ') + (seite ? '' : ' Pflege schneiden'));
@@ -1301,7 +1340,17 @@
     plant: el => plantSheet(el.dataset.id),
     plantNew: () => plantForm(null),
     plantEdit: () => plantForm(S.pflanzen.find(p => p.id === ui.ctx.plantId)),
-    plantDel: () => { if (!confirm('Pflanze löschen?')) return; S.pflanzen = S.pflanzen.filter(p => p.id !== ui.ctx.plantId); done('Pflanze gelöscht'); },
+    pfNeu: () => $('#pfFile').click(),
+    pfFoto: el => pflFotoSheet(ui.ctx.plantId, el.dataset.id),
+    pfTitel: () => {
+      const { pfPlant, pfId } = ui.ctx, p = S.pflanzen.find(x => x.id === pfPlant), f = p && (p.fotos || []).find(x => x.id === pfId); if (!f) return;
+      p.fotos = [f].concat(p.fotos.filter(x => x !== f)); save(); render(true); plantSheet(pfPlant); toast('Titelbild geändert');
+    },
+    pfDel: () => {
+      const { pfPlant, pfId } = ui.ctx, p = S.pflanzen.find(x => x.id === pfPlant); if (!p || !confirm('Dieses Foto endgültig löschen?')) return;
+      p.fotos = (p.fotos || []).filter(x => x.id !== pfId); dropFoto(pfId); dropFoto(pfId + '_t'); save(); render(true); plantSheet(pfPlant); toast('Foto gelöscht');
+    },
+    plantDel: () => { const px = S.pflanzen.find(p => p.id === ui.ctx.plantId), nf = px && px.fotos ? px.fotos.length : 0; if (!confirm('Pflanze' + (nf ? ' samt Fotos' : '') + ' löschen?')) return; if (nf) dropPflFotos(px); S.pflanzen = S.pflanzen.filter(p => p.id !== ui.ctx.plantId); done('Pflanze gelöscht'); },
     careNew: () => careForm(null),
     vorlage: el => vorlageNehmen(+el.dataset.i),
     vorlagen: () => {
@@ -1704,8 +1753,9 @@
           return p;
         });
         if (!neu.length) throw new Error('leer');
-        const ersetzen = S.pflanzen.length > 0 && confirm(neu.length + ' Pflanzen gefunden.\n\nOK = die vorhandenen ' + S.pflanzen.length + ' Pflanzen durch diese Liste ERSETZEN.\nAbbrechen = weitere Auswahl.');
+        const ersetzen = S.pflanzen.length > 0 && confirm(neu.length + ' Pflanzen gefunden.\n\nOK = die vorhandenen ' + S.pflanzen.length + ' Pflanzen durch diese Liste ERSETZEN' + (S.pflanzen.some(p => p.fotos && p.fotos.length) ? ' (ihre Fotos werden gelöscht)' : '') + '.\nAbbrechen = weitere Auswahl.');
         if (!ersetzen && S.pflanzen.length && !confirm('Die ' + neu.length + ' Pflanzen zur vorhandenen Liste HINZUFÜGEN?')) return;
+        if (ersetzen) S.pflanzen.forEach(dropPflFotos);
         S.pflanzen = ersetzen ? neu : S.pflanzen.concat(neu);
         S = norm(S); save(); render(true);
         toast(neu.length + ' Pflanzen ' + (ersetzen ? 'eingelesen, alte Liste ersetzt' : 'hinzugefügt'));
@@ -1738,6 +1788,13 @@
     };
     rd.readAsText(e.target.files[0]);
     e.target.value = '';
+  });
+  // Fotos zu einer Pflanze hinzufügen
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'pfFile' || !e.target.files.length) return;
+    const files = Array.from(e.target.files);
+    e.target.value = '';
+    pflFotosDazu(ui.ctx.plantId, files);
   });
   // Dateien zu einem Gerät hinzufügen
   document.addEventListener('change', e => {

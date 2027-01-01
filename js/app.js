@@ -506,7 +506,20 @@
   }
 
   // ----- Zähler -----
-  const readings = zid => S.ablesungen.filter(a => a.zaehlerId === zid).sort((a, b) => a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : 0);
+  const readings = zid => S.ablesungen.filter(a => a.zaehlerId === zid).sort((a, b) => a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : (a.zeit || '') < (b.zeit || '') ? -1 : (a.zeit || '') > (b.zeit || '') ? 1 : 0);
+  const wann = a => fmtDate(a.datum) + (a.zeit ? ', ' + esc(a.zeit) + ' Uhr' : '');
+  const NOTIZEN = ['nach Sauna', 'nach Infrarot', 'nach Urlaub', 'Heizung an', 'Heizung aus', 'Pellets geliefert', 'Pumpe aus', 'Zähler getauscht'];
+  const WETTER = ['sonnig', 'aufgelockert', 'bewölkt', 'bedeckt', 'regnerisch', 'neblig', 'windig', 'Schnee', 'Gewitter'], TEMP = ['heiß', 'warm', 'mild', 'kühl', 'kalt'];
+  const hinweis = a => [a.notiz, [a.wetter, a.temp].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+  const readRow = (a, z, kurz) => '<div class="row"><span class="grow">' + wann(a) + (hinweis(a) ? '<br><span class="muted small">' + esc(hinweis(a)) + '</span>' : '') +
+    '</span><span class="num">' + num(a.stand, 3) + ' ' + esc(z.einheit) + '</span>' +
+    (kurz ? '' : (a.foto ? '<button class="x" data-a="fotoShow" data-id="' + a.id + '" aria-label="Foto ansehen">' + icon('foto') + '</button>' : '') + '<button class="x" data-a="readDel" data-id="' + a.id + '" aria-label="Ablesung löschen">' + icon('x') + '</button>') + '</div>';
+  function alleSheet(id) {
+    const z = S.zaehler.find(x => x.id === id); if (!z) return;
+    const J = {}; readings(id).reverse().forEach(a => { const y = a.datum.slice(0, 4); (J[y] = J[y] || []).push(a); });
+    const jahre = Object.keys(J).sort().reverse();
+    openSheet(z.name + ' – alle Ablesungen', jahre.map((y, i) => '<details class="kdet"' + (i ? '' : ' open') + '><summary>' + y + ' <span class="chip">' + J[y].length + '</span></summary><div class="rows">' + J[y].map(a => readRow(a, z, true)).join('') + '</div></details>').join(''));
+  }
   function zaehlerBody() {
     const cards = S.zaehler.map(z => {
       const r = readings(z.id), l = r[r.length - 1], p = r[r.length - 2];
@@ -528,19 +541,17 @@
         '</div><div class="bars-x"><span>' + fmtShort(s12[0].bis) + '</span><span>Verbrauch pro Tag</span><span>' + fmtShort(s12[s12.length - 1].bis) + '</span></div>' : '';
       const fl = r.filter(a => a.foto).slice(-4).reverse();
       const fotos = fl.length ? '<h4 class="fotos-h">Fotos</h4><div class="fotos">' + fl.map(a => '<button data-a="fotoShow" data-id="' + a.id + '"><img data-foto="' + a.id + '" alt="Zählerfoto vom ' + fmtDate(a.datum) + '"><span>' + fmtShort(a.datum) + ' · ' + num(a.stand, 3) + '</span></button>').join('') + '</div>' : '';
-      const hist = r.slice(-6).reverse().map(a => '<div class="row"><span class="grow">' + fmtDate(a.datum) + (a.notiz ? ' <span class="muted small">· ' + esc(a.notiz) + '</span>' : '') +
-        '</span><span class="num">' + num(a.stand, 3) + ' ' + esc(z.einheit) + '</span>' +
-        (a.foto ? '<button class="x" data-a="fotoShow" data-id="' + a.id + '" aria-label="Foto ansehen">' + icon('foto') + '</button>' : '') + '<button class="x" data-a="readDel" data-id="' + a.id + '" aria-label="Ablesung löschen">' + icon('x') + '</button></div>').join('');
+      const hist = r.slice(-6).reverse().map(a => readRow(a, z)).join('');
       return '<div class="card"><div class="meter-top"><div><h3>' + esc(z.name) + '</h3><span class="muted small">' + (z.nummer ? 'Nr. ' + esc(z.nummer) : 'Zählernummer nicht hinterlegt') + '</span></div>' +
         '<button class="x" data-a="meterEdit" data-id="' + z.id + '" aria-label="Zähler bearbeiten">' + icon('edit') + '</button></div>' +
         '<div class="meter-val">' + (l ? num(l.stand, 3) : '–') + ' <small>' + esc(z.einheit) + '</small></div>' +
-        '<p class="muted small">' + (l ? 'Stand vom ' + fmtDate(l.datum) : 'Noch keine Ablesung') + '</p>' + delta + chart +
+        '<p class="muted small">' + (l ? 'Stand vom ' + wann(l) : 'Noch keine Ablesung') + '</p>' + delta + chart +
         '<p style="margin-top:14px"><button class="btn primary block" data-a="readAdd" data-id="' + z.id + '">' + icon('plus') + 'Zählerstand eintragen</button></p>' +
         (r.length >= 2 ? '<p style="margin-top:8px"><button class="btn block" data-a="jahre" data-id="' + esc(z.id) + '">Jahresvergleich</button></p>' : '') +
-        fotos + (hist ? '<div class="rows">' + hist + '</div>' : '') + '</div>';
+        fotos + (hist ? '<div class="rows">' + hist + '</div>' : '') + (r.length > 6 ? '<p style="margin-top:10px"><button class="btn sm" data-a="alleAbl" data-id="' + esc(z.id) + '">Alle ' + r.length + ' Ablesungen</button></p>' : '') + '</div>';
     }).join('');
     return (cards ? '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">' + cards + '</div>' : '<div class="empty">Noch keine Zähler angelegt.</div>') +
-      '<h2 class="sec">Bisherige Zählerstände einlesen</h2><div class="card"><p class="muted">Alte Ablesungen aus Excel oder einer Liste übernehmen: als CSV-Datei mit dem Datum in der ersten Spalte und je einer Spalte pro Zähler. Zähler, die es noch nicht gibt, werden angelegt.</p>' +
+      '<h2 class="sec">Bisherige Zählerstände einlesen</h2><div class="card"><p class="muted">Alte Ablesungen aus Excel oder einer Liste übernehmen: als CSV-Datei mit dem Datum in der ersten Spalte und je einer Spalte pro Zähler, auf Wunsch auch „Uhrzeit“, „Wetter“, „Temperatur“ und „Allgemein“. Zähler, die es noch nicht gibt, werden angelegt.</p>' +
       '<p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="csvVorlage">Vorlage herunterladen</button><button class="btn" data-a="csvImport">CSV einlesen</button></p>' +
       '<input type="file" id="csvFile" accept=".csv,.txt,text/csv,text/plain" hidden></div>';
   }
@@ -608,13 +619,18 @@
       return isFinite(n) && n >= 0 ? n : NaN;
     };
     const cols = cells(lines[0]).slice(1).map(h => { const m = /^(.*?)\s*[\(\[]\s*([^\)\]]*)\s*[\)\]]\s*$/.exec(h); return { name: (m ? m[1] : h).trim().slice(0, 60), einheit: m ? m[2].trim().slice(0, 10) : '' }; });
+    const iz = cols.findIndex(c => /^uhrzeit$/i.test(c.name)), spalte = re => cols.findIndex(c => re.test(c.name)), ih = { wetter: spalte(/^wetter$/i), temp: spalte(/^temperatur$/i), notiz: spalte(/^(allgemein|hinweis|notiz|bemerkung(en)?)$/i) };
+    if (iz >= 0) cols[iz].name = ''; Object.values(ih).forEach(i => { if (i >= 0) cols[i].name = ''; });
     if (!cols.some(c => c.name)) throw new Error('kopf');
     const rows = [];
     let fehler = 0;
     lines.slice(1).forEach(l => {
       const c = cells(l), d = datum(c[0] || '');
       if (!d) { fehler++; return; }
-      cols.forEach((col, i) => { if (!col.name) return; const n = zahl(c[i + 1] || ''); if (n == null) return; if (isNaN(n)) { fehler++; return; } rows.push({ col: i, datum: d, stand: n }); });
+      const zm = iz >= 0 && /^(\d{1,2})[:.](\d{2})/.exec(c[iz + 1] || ''), zeit = zm && +zm[1] < 24 && +zm[2] < 60 ? zm[1].padStart(2, '0') + ':' + zm[2] : '';
+      const mehr = zeit ? { zeit } : {};
+      for (const k in ih) { const v = ih[k] >= 0 && c[ih[k] + 1]; if (v) mehr[k] = v.slice(0, 200); }
+      cols.forEach((col, i) => { if (!col.name) return; const n = zahl(c[i + 1] || ''); if (n == null) return; if (isNaN(n)) { fehler++; return; } rows.push({ col: i, datum: d, stand: n, mehr }); });
     });
     return { cols, rows, fehler };
   }
@@ -1299,8 +1315,9 @@
       ui.ctx = { meterId: z.id };
       formSheet(z.name + ' ablesen', 'reading', [
         { name: 'stand', label: 'Zählerstand in ' + z.einheit + (l ? ' (zuletzt ' + num(l.stand, 3) + ')' : ''), type: 'dec', required: true },
-        { name: 'datum', label: 'Datum', type: 'date', value: iso(today()), required: true },
-        { name: 'notiz', label: 'Notiz (optional)' },
+        [{ name: 'datum', label: 'Datum', type: 'date', value: iso(today()), required: true }, { name: 'zeit', label: 'Uhrzeit', type: 'time', value: new Date().toTimeString().slice(0, 5) }],
+        [{ name: 'wetter', label: 'Wetter (optional)', ph: 'z. B. sonnig', list: WETTER }, { name: 'temp', label: 'Temperatur (optional)', ph: 'z. B. mild oder 12 °C', list: TEMP }],
+        { name: 'notiz', label: 'Allgemein (optional)', ph: 'z. B. nach Sauna, Heizung aus', list: NOTIZEN },
         { name: 'foto', label: 'Foto vom Zähler (optional)', type: 'foto' }
       ], { ok: 'Eintragen' });
       const inp = sheet.querySelector('[name=stand]'); if (inp) inp.focus();
@@ -1314,7 +1331,7 @@
     fotoShow: el => {
       const a = S.ablesungen.find(x => x.id === el.dataset.id); if (!a) return;
       const z = S.zaehler.find(x => x.id === a.zaehlerId);
-      openSheet('Zählerfoto', '<p class="muted">' + esc(z ? z.name : 'Zähler') + ' · ' + fmtDate(a.datum) + ' · Stand ' + num(a.stand, 3) + ' ' + esc(z ? z.einheit : '') + (a.notiz ? ' · ' + esc(a.notiz) : '') + '</p>' +
+      openSheet('Zählerfoto', '<p class="muted">' + esc(z ? z.name : 'Zähler') + ' · ' + wann(a) + ' · Stand ' + num(a.stand, 3) + ' ' + esc(z ? z.einheit : '') + (hinweis(a) ? ' · ' + esc(hinweis(a)) : '') + '</p>' +
         '<p class="foto-gross"><img data-foto="' + a.id + '" alt="Zählerfoto vom ' + fmtDate(a.datum) + '"></p>');
       hydrateFotos();
     },
@@ -1417,10 +1434,11 @@
     },
     pflImport: () => $('#pflFile').click(),
     jahre: el => jahreSheet(el.dataset.id),
+    alleAbl: el => alleSheet(el.dataset.id),
     csvImport: () => $('#csvFile').click(),
     csvVorlage: () => {
-      const kopf = ['Datum'].concat(S.zaehler.map(z => z.name + (z.einheit ? ' (' + z.einheit + ')' : '')));
-      const leer = S.zaehler.map(() => '').join(';');
+      const kopf = ['Datum', 'Uhrzeit'].concat(S.zaehler.map(z => z.name + (z.einheit ? ' (' + z.einheit + ')' : '')), 'Wetter', 'Temperatur', 'Allgemein');
+      const leer = '08:00;' + S.zaehler.map(() => '').join(';') + ';;;';
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob(['\uFEFF' + kopf.join(';') + '\r\n01.01.2026;' + leer + '\r\n02.01.2026;' + leer + '\r\n'], { type: 'text/csv;charset=utf-8' }));
       a.download = 'zaehlerstaende-vorlage.csv'; a.click();
@@ -1519,6 +1537,8 @@
       const before = r.filter(a => a.datum <= datum).pop();
       if (before && stand < before.stand && !confirm('Der Stand ist niedriger als am ' + fmtDate(before.datum) + ' (' + num(before.stand, 3) + '). Trotzdem eintragen (z. B. nach Zählerwechsel)?')) return;
       const a = { id: uid(), zaehlerId: ui.ctx.meterId, datum, stand, notiz: fd.get('notiz').trim() };
+      if (/^\d\d:\d\d/.test(fd.get('zeit') || '')) a.zeit = fd.get('zeit').slice(0, 5);
+      ['wetter', 'temp'].forEach(k => { const v = fd.get(k).trim().slice(0, 60); if (v) a[k] = v; });
       const file = fd.get('foto'), fertig = () => { S.ablesungen.push(a); done('Zählerstand eingetragen ✓'); };
       if (!file || !file.size) { fertig(); return; }
       scaleImage(file, 1280, 0.7).then(data => blobs.put(a.id, data)).then(() => {
@@ -1657,7 +1677,7 @@
         r.rows.forEach(x => {
           const k = ids[x.col] + '|' + x.datum;
           if (da.has(k)) return; // für diesen Tag gibt es schon einen Stand
-          da.add(k); S.ablesungen.push({ id: uid(), zaehlerId: ids[x.col], datum: x.datum, stand: x.stand, notiz: '' }); neu++;
+          da.add(k); S.ablesungen.push(Object.assign({ id: uid(), zaehlerId: ids[x.col], datum: x.datum, stand: x.stand, notiz: '' }, x.mehr)); neu++;
         });
         save(); render(true);
         toast(neu + ' Zählerstände eingelesen' + (r.rows.length - neu ? ', ' + (r.rows.length - neu) + ' waren schon vorhanden' : ''), true);

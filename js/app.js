@@ -1079,14 +1079,35 @@
       '<div class="box"><h4>Standort</h4><p>' + esc(p.standort || 'noch nicht eingetragen') + '</p></div>' +
       '<div class="box"><h4>Blütezeit</h4><div class="months">' + MON.map((n, i) => '<span class="' + ((p.bluete || []).includes(i + 1) ? 'on' : '') + (i + 1 === cur ? ' cur' : '') + '">' + n[0] + '</span>').join('') + '</div></div>' +
       (p.notiz ? '<div class="box"><h4>Notiz</h4><p class="prose">' + esc(p.notiz) + '</p></div>' : '') +
-      '<h2 class="sec" style="margin-left:0">Pflege im Jahreslauf</h2>' + (care || '<p class="muted small">Noch keine Pflegehinweise.</p>') +
+      '<h2 class="sec" style="margin-left:0">Pflege im Jahreslauf</h2>' + (care || '<p class="muted small">Noch keine Pflegehinweise.</p>') + vorlagenBox(p) +
+      '<div class="box"><h4>Mehr im Internet</h4><p style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn sm" style="text-decoration:none" href="' + esc(suchLink(p)) + '" target="_blank" rel="noopener noreferrer">Pflege im Web suchen</a><a class="btn sm" style="text-decoration:none" href="' + esc(suchLink(p, 'baumschule-horstmann.de')) + '" target="_blank" rel="noopener noreferrer">Bei Horstmann suchen</a></p></div>' +
       '<p style="margin-top:16px;display:flex;gap:10px"><button class="btn" style="flex:1" data-a="careNew">' + icon('plus') + 'Pflegehinweis</button><button class="btn" style="flex:1" data-a="plantEdit">' + icon('edit') + 'Bearbeiten</button></p>');
+  }
+  // ----- Pflegevorlagen (js/pflege.js) und Websuche -----
+  const suchLink = (p, seite) => 'https://www.google.com/search?q=' + encodeURIComponent((seite ? 'site:' + seite + ' ' : '') + [p.name, p.sorte, p.botanisch].filter(Boolean).join(' ') + (seite ? '' : ' Pflege schneiden'));
+  function vorlageNehmen(i) {
+    const p = S.pflanzen.find(x => x.id === ui.ctx.plantId), v = (window.PFLEGE || [])[i]; if (!p || !v) return;
+    if ((p.pflege || []).length) { plantSheet(p.id); return; } // schon übernommen (Doppeltipp)
+    p.pflege = v.pflege.map(c => ({ id: uid(), typ: c.typ, titel: c.titel, monate: c.monate.slice(), anleitung: c.anleitung }));
+    if (!(p.bluete || []).length) p.bluete = v.bluete.slice();
+    if (!p.kat) p.kat = v.kat;
+    save(); render(true); plantSheet(p.id); toast(v.pflege.length + ' Pflegetipps übernommen – du kannst sie anpassen');
+  }
+  function vorlagenBox(p) {
+    const alle = window.PFLEGE || [];
+    if (!alle.length || (p.pflege || []).length) return '';
+    const treffer = window.pflegeVorschlag(p), einer = treffer.length === 1;
+    return '<div class="box"><h4>' + (einer ? 'Pflegetipps gefunden' : treffer.length ? 'Welche Art ist es?' : 'Pflegetipps aus Vorlage') + '</h4>' +
+      (einer ? '<p class="prose">' + esc(treffer[0].name + ':\n' + treffer[0].pflege.map(c => '• ' + c.titel + ' (' + monthsText(c.monate) + ')').join('\n')) + '</p>' :
+        '<p>' + (treffer.length ? 'Davon hängt ab, wann geschnitten wird.' : 'Zu diesem Namen gibt es keinen sicheren Treffer.') + '</p>') +
+      '<p style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' + treffer.map(v => '<button class="btn sm primary" data-a="vorlage" data-i="' + alle.indexOf(v) + '">' + (einer ? 'Tipps übernehmen' : esc(v.name)) + '</button>').join('') +
+      '<button class="btn sm" data-a="vorlagen">' + (treffer.length ? 'Andere Vorlage' : 'Vorlage wählen') + '</button></p></div>';
   }
   function plantForm(p) {
     ui.ctx = { plantId: p ? p.id : null };
-    const orte = [...new Set(S.pflanzen.map(x => x.standort).filter(Boolean))], kats = [...new Set(S.pflanzen.map(x => x.kat).filter(Boolean))];
+    const orte = [...new Set(S.pflanzen.map(x => x.standort).filter(Boolean))], kats = [...new Set(S.pflanzen.map(x => x.kat).concat((window.PFLEGE || []).map(v => v.kat)).filter(Boolean))];
     formSheet(p ? 'Pflanze bearbeiten' : 'Neue Pflanze', 'plant', [
-      [{ name: 'name', label: 'Name', value: p && p.name, required: true }, { name: 'sorte', label: 'Sorte', value: p && p.sorte }],
+      [{ name: 'name', label: 'Name', value: p && p.name, required: true, ph: 'z. B. Lavendel' }, { name: 'sorte', label: 'Sorte', value: p && p.sorte }],
       { name: 'botanisch', label: 'Botanischer Name', value: p && p.botanisch },
       [{ name: 'kat', label: 'Kategorie', value: p && p.kat, list: kats }, { name: 'status', label: 'Status', type: 'select', value: p ? p.status : 'gepflanzt', options: [['gepflanzt', 'Gepflanzt'], ['vorschlag', 'Idee / Vorschlag']] }],
       { name: 'standort', label: 'Standort im Garten', value: p && p.standort, list: orte },
@@ -1127,6 +1148,11 @@
     plantEdit: () => plantForm(S.pflanzen.find(p => p.id === ui.ctx.plantId)),
     plantDel: () => { if (!confirm('Pflanze löschen?')) return; S.pflanzen = S.pflanzen.filter(p => p.id !== ui.ctx.plantId); done('Pflanze gelöscht'); },
     careNew: () => careForm(null),
+    vorlage: el => vorlageNehmen(+el.dataset.i),
+    vorlagen: () => {
+      const p = S.pflanzen.find(x => x.id === ui.ctx.plantId); if (!p) return;
+      formSheet('Pflegevorlage für ' + plantName(p), 'vorlage', [{ name: 'i', label: 'Vorlage', type: 'select', options: window.PFLEGE.map((v, i) => [String(i), v.name]).sort((a, b) => a[1].localeCompare(b[1], 'de')) }], { ok: 'Übernehmen' });
+    },
     careEdit: el => careForm(S.pflanzen.find(p => p.id === ui.ctx.plantId).pflege.find(c => c.id === el.dataset.id)),
     careDel: () => { const p = S.pflanzen.find(x => x.id === ui.ctx.plantId); p.pflege = p.pflege.filter(c => c.id !== ui.ctx.careId); save(); render(true); plantSheet(p.id); },
     readAdd: el => {
@@ -1317,6 +1343,7 @@
         standort: fd.get('standort').trim(), anzahl: Math.max(1, parseInt(fd.get('anzahl'), 10) || 1), preis: toNum(fd.get('preis')) || 0, bluete: fd.getAll('bluete').map(Number), notiz: fd.get('notiz').trim() });
       save(); render(true); plantSheet(p.id); toast('Gespeichert');
     },
+    vorlage: fd => vorlageNehmen(+fd.get('i')),
     care: fd => {
       const monate = fd.getAll('monate').map(Number);
       if (!monate.length) { toast('Bitte mindestens einen Monat wählen'); return; }
